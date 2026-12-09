@@ -15,8 +15,9 @@ import urllib.request
 import zlib
 
 DEFAULT_TIMEOUT = 120
-DEFAULT_RETRIES = 3
-BACKOFF = 3.0
+DEFAULT_RETRIES = 6
+BACKOFF = 4.0
+MAX_BACKOFF = 120.0
 
 # NCBI and HuggingFace both prefer a real User-Agent; the default urllib one
 # gets throttled.
@@ -27,11 +28,20 @@ TRANSIENT = (urllib.error.URLError, TimeoutError, ConnectionResetError)
 
 def retrying_urlopen(request_or_url, timeout=DEFAULT_TIMEOUT,
                      retries=DEFAULT_RETRIES, backoff=BACKOFF):
-    """urlopen with linear backoff. Returns the response, which you must close.
+    """urlopen with exponential backoff. Returns a response you must close.
 
-    Raises the last transient error as a RuntimeError if every attempt failed,
-    so a notebook cell fails with the URL in the message rather than a bare
-    socket error.
+    Why exponential rather than a fixed delay: UCSC's file server throttles a
+    client that makes many requests in quick succession, and a notebook that
+    reads a bigWig does exactly that. When it throttles, it stops answering
+    for tens of seconds, so three tries 3 seconds apart all fail and the cell
+    dies on a server that is working fine.
+
+    Waits 4s, 8s, 16s, 32s, 64s, capped at MAX_BACKOFF, which is enough to
+    ride out the throttle. Be patient rather than clever here: these are free
+    public services and the polite thing is to back off, not to retry harder.
+
+    Raises the last error as a RuntimeError naming the URL, so a failed cell
+    says which service gave up rather than showing a bare socket error.
     """
     if isinstance(request_or_url, str):
         request_or_url = urllib.request.Request(request_or_url, headers=UA)
@@ -45,9 +55,14 @@ def retrying_urlopen(request_or_url, timeout=DEFAULT_TIMEOUT,
                 raise
             last = exc
             if attempt < retries - 1:
-                time.sleep(backoff * (attempt + 1))
-    raise RuntimeError(f"failed after {retries} attempts: "
-                       f"{request_or_url.full_url}") from last
+                time.sleep(min(backoff * 2 ** attempt, MAX_BACKOFF))
+    raise RuntimeError(
+        f"failed after {retries} attempts: {request_or_url.full_url}\n"
+        f"  last error: {type(last).__name__}: {last}\n"
+        f"  If this is hgdownload.soe.ucsc.edu, you are probably being "
+        f"throttled for making too many requests at once. Wait a few minutes "
+        f"and re-run; do not run several of these notebooks in parallel."
+    ) from last
 
 
 def get_json(url, timeout=DEFAULT_TIMEOUT, retries=DEFAULT_RETRIES):

@@ -43,8 +43,8 @@ python -m pip install --upgrade pip setuptools wheel
 echo "==> Installing dependencies from requirements.txt"
 python -m pip install -r "${REQUIREMENTS}"
 
-echo "==> Registering Jupyter kernel 'aait-project'"
-python -m ipykernel install --user --name aait-project --display-name "AAIT Project" >/dev/null 2>&1 \
+echo "==> Registering Jupyter kernel 'genomics-project'"
+python -m ipykernel install --user --name genomics-project --display-name "Genomics Project" >/dev/null 2>&1 \
     || echo "    (skipped: ipykernel not available)"
 
 echo
