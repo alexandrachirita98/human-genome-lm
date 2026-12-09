@@ -1,0 +1,29 @@
+# Core data analysis
+numpy
+pandas
+scipy
+
+# Visualization
+matplotlib
+seaborn
+
+# Notebooks
+jupyterlab
+ipykernel
+
+# Metrics for the eval-set baselines (AUPRC / AUROC)
+scikit-learn
+
+# Parquet, for the TraitGym tables
+pyarrow
+
+# Genomics / sequence handling
+biopython
+pyfaidx
+pysam
+pyBigWig
+
+# Utilities
+tqdm
+requests
+python-dotenv

@@ -1,0 +1,82 @@
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python bytecode / build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Jupyter
+.ipynb_checkpoints/
+*/.ipynb_checkpoints/
+.jupyter/
+profile_default/
+ipython_config.py
+
+# Testing / linting caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Data (large genomic files — keep out of git, use DVC/LFS or download scripts)
+data/
+*.fa
+*.fa.gz
+*.fasta
+*.fasta.gz
+*.fai
+*.2bit
+*.bam
+*.bai
+*.cram
+*.crai
+*.vcf
+*.vcf.gz
+*.tbi
+*.bed.gz
+*.bw
+*.bigWig
+*.bigwig
+*.h5
+*.hdf5
+*.npz
+*.parquet
+
+# Model checkpoints / outputs
+checkpoints/
+outputs/
+runs/
+wandb/
+*.ckpt
+*.pt
+*.pth
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Notes / working documents (keep out of git)
+docs/
+brainstorming/
