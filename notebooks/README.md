@@ -20,7 +20,7 @@ Prepare, Process, Analyze, Share, Act.
 None of them download a full dataset. Between them they cover 3.1 billion
 letters of genome, 15 GiB of conservation scores and a 437 MB label file, by
 reading file headers, indexes and partial streams instead. The real downloads
-happen once, on the cluster, in week 2.
+happen once, on the cluster, when the corpus is built.
 
 ## Running them
 
