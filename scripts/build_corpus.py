@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """hg38 FASTA -> one uint8 memmap per chromosome, plus a JSON index.
 
-🔴 Preserves soft-masking. Lowercase bases become tokens 6-9, which IS the
+IMPORTANT: Preserves soft-masking. Lowercase bases become tokens 6-9, which IS the
    repeat annotation. Never collapse them onto 0-3.
 """
 from __future__ import annotations
@@ -95,12 +95,12 @@ def main() -> None:
          "chroms": index}, indent=2))
 
     total = sum(c["length"] for c in index.values())
-    print(f"\n✓ {len(index)} chromosomes, {total:,} bases -> {out}")
+    print(f"\nOK: {len(index)} chromosomes, {total:,} bases -> {out}")
     # Genome-wide repeat fraction should land near 0.50. Far off => wrong FASTA.
     rf = sum(c["repeat_frac"] * c["length"] for c in index.values()) / total
     print(f"  repeat fraction {rf:.3f}  (expect ~0.50 for soft-masked hg38)")
     if rf < 0.2:
-        print("  🔴 WARNING: repeat fraction far too low: was the FASTA uppercased?")
+        print("  WARNING: repeat fraction far too low: was the FASTA uppercased?")
 
 
 if __name__ == "__main__":

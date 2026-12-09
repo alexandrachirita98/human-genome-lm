@@ -36,7 +36,7 @@ for m in libraries/cuda-13 libraries/cuda-13.1 libraries/cuda-12.1 cuda; do
 done
 
 nvidia-smi --query-gpu=name,memory.total,driver_version \
-           --format=csv,noheader || echo "  ⚠️  no nvidia-smi"
+           --format=csv,noheader || echo "  WARNING: no nvidia-smi"
 
 if [[ ! -d "$ENV_DIR" ]]; then
   echo "→ creating venv"
@@ -46,7 +46,7 @@ fi
 source "$ENV_DIR/bin/activate"
 python -m pip install -q --upgrade pip
 
-# 🔴 The CUDA wheel, from PyTorch's index. NOT requirements.txt, which is the
+# IMPORTANT: The CUDA wheel, from PyTorch's index. NOT requirements.txt, which is the
 #    notebook environment and pins no torch at all.
 echo "→ installing torch ($CUDA_TAG)"
 python -m pip install -q torch --index-url "https://download.pytorch.org/whl/$CUDA_TAG"
@@ -66,11 +66,12 @@ print(f"  torch {torch.__version__}  cuda available: {ok}")
 if ok:
     print(f"  device: {torch.cuda.get_device_name(0)}")
     print(f"  bf16 supported: {torch.cuda.is_bf16_supported()}")
-assert ok, "🔴 torch.cuda.is_available() is False: CPU wheel, or no --gres=gpu:1"
+assert ok, ("IMPORTANT: torch.cuda.is_available() is False: "
+            "CPU wheel, or no --gres=gpu:1")
 PY
 
 # 2. The stage gates, same ones as the laptop. No data needed.
-./tests/gate_all.sh || { echo "🔴 stage gates failed"; exit 1; }
+./tests/gate_all.sh || { echo "IMPORTANT: stage gates failed"; exit 1; }
 
 # 3. The corpus, if it is built: the lowercase check on the real thing.
 if [[ -f data/corpus/index.json ]]; then
@@ -81,7 +82,7 @@ idx = json.loads(Path("data/corpus/index.json").read_text())
 tot = sum(c["length"] for c in idx["chroms"].values())
 rf = sum(c["repeat_frac"] * c["length"] for c in idx["chroms"].values()) / tot
 print(f"  corpus: {len(idx['chroms'])} chroms, {tot:,} bases, repeat_frac {rf:.3f}")
-assert rf > 0.20, f"🔴 repeat fraction {rf:.3f}: the FASTA was uppercased"
+assert rf > 0.20, f"IMPORTANT: repeat fraction {rf:.3f}: the FASTA was uppercased"
 PY
 else
   echo "  (no corpus yet: phase A builds it)"
@@ -90,5 +91,5 @@ fi
 echo
 echo "env size: $(du -sh "$ENV_DIR" | cut -f1)        ← check against your quota"
 echo "home used: $(du -sh "$HOME" | cut -f1)"
-echo "✓ setup complete. Activate with:"
+echo "OK: setup complete. Activate with:"
 echo "    source $ENV_DIR/bin/activate"

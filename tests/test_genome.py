@@ -50,7 +50,7 @@ def test_rc_fixes_n_mask_and_pad():
 
 @pytest.mark.parametrize("window", [8, 9, 256, 1024, 2048])
 def test_rc_centre_index_is_not_half(window):
-    """⚠️ The silent scoring bug, pinned down here so stage 8 inherits the fact.
+    """WARNING: The silent scoring bug, pinned down here so stage 8 inherits the fact.
 
     Reversal sends index i to (window - 1 - i), so a variant at `half` does NOT
     stay at `half` for an even window. Stage 8 must read the reverse strand at

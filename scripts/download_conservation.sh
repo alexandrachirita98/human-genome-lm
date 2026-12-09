@@ -1,7 +1,7 @@
 #!/bin/bash
 # phyloP and phastCons, both 470-way. 10.7 GiB + 4.7 GiB.
 #
-# 🔴 BOTH MUST BE 470-WAY. hg38 has no phyloP241way (the URL 404s), and
+# IMPORTANT: BOTH MUST BE 470-WAY. hg38 has no phyloP241way (the URL 404s), and
 #    phastCons exists only at this depth. Mixing depths multiplies two scores
 #    calibrated on different species sets and nothing ever errors.
 #
@@ -35,4 +35,4 @@ for p in (os.path.join(out, "phyloP.bw"), os.path.join(out, "phastCons.bw")):
     bw.close()
 PY
 
-echo "✓ phyloP470way + phastCons470way downloaded and readable"
+echo "OK: phyloP470way + phastCons470way downloaded and readable"

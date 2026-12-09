@@ -25,19 +25,19 @@ idx = json.loads((root / "index.json").read_text())
 for chrom, meta in idx["chroms"].items():
     n = (root / meta["path"]).stat().st_size
     assert n == meta["length"], f"{chrom}: file {n} != index {meta['length']}"
-print(f"  ✓ {len(idx['chroms'])} chromosomes, file sizes match the index")
+print(f"  OK: {len(idx['chroms'])} chromosomes, file sizes match the index")
 
 # 2. The lowercase must still be there. This is the whole stage.
 tot = sum(c["length"] for c in idx["chroms"].values())
 rf = sum(c["repeat_frac"] * c["length"] for c in idx["chroms"].values()) / tot
-assert rf > 0.20, f"🔴 repeat fraction {rf:.3f}: was the FASTA uppercased?"
-print(f"  ✓ repeat fraction {rf:.3f} (expect 0.40-0.55)")
+assert rf > 0.20, f"IMPORTANT: repeat fraction {rf:.3f}: was the FASTA uppercased?"
+print(f"  OK: repeat fraction {rf:.3f} (expect 0.40-0.55)")
 
 # 3. GC should be biologically sane. A parser that eats header lines into the
 #    sequence wrecks this before it wrecks anything else.
 for chrom, meta in idx["chroms"].items():
     assert 0.35 < meta["gc_frac"] < 0.50, f"{chrom}: GC {meta['gc_frac']}"
-print("  ✓ GC fraction in 0.35-0.50 on every chromosome")
+print("  OK: GC fraction in 0.35-0.50 on every chromosome")
 
 # 4. Print a readable slice, for the samtools comparison below.
 chrom = "chr22" if "chr22" in idx["chroms"] else sorted(idx["chroms"])[0]
@@ -50,10 +50,10 @@ LETTERS = "ACGTN?acgt"
 START = 20_000_000
 if mm.size < START + 60:
     START = max(0, mm.size // 2 - 30)
-    print(f"\n  ⚠️  {chrom} is only {mm.size:,} bases: sampling at {START:,}"
+    print(f"\n  WARNING: {chrom} is only {mm.size:,} bases: sampling at {START:,}"
           " instead of 20,000,000.")
 assert mm.size >= START + 60, (
-    f"🔴 {chrom} has {mm.size} bases: too short to sample 60. Corpus is empty "
+    f"IMPORTANT: {chrom} has {mm.size} bases: too short to sample 60. Corpus is empty "
     "or truncated.")
 seg = mm[START:START + 60]
 print(f"\n  memmap {chrom}:{START + 1}-{START + 60} (0-based start {START}):")
@@ -74,10 +74,10 @@ if command -v samtools >/dev/null && [[ -f data/raw/hg38.fa ]]; then
     | tail -n +2 | sed 's/^/  /'
 else
   echo
-  echo "  ⚠️  samtools or data/raw/hg38.fa absent: the coordinate check is"
+  echo "  WARNING: samtools or data/raw/hg38.fa absent: the coordinate check is"
   echo "      SKIPPED. Do not skip it forever: it is the only check that"
   echo "      catches a one-base offset, which looks like nothing and ruins"
   echo "      every variant score in stage 8."
 fi
 echo
-echo "  ✓ stage 2 gate passed"
+echo "  OK: stage 2 gate passed"

@@ -34,7 +34,7 @@ def main() -> int:
     p = cons.phylop(CHROM, LO, LO + 10_000)
     print(f"  phyloP  min {p.min():+.2f}  mean {p.mean():+.2f}  max {p.max():+.2f}")
     if not (p.min() < 0 < p.max()):
-        print("  🔴 phyloP has no sign variation. Either the track is wrong or")
+        print("  IMPORTANT: phyloP has no sign variation. Either the track is wrong or")
         print("     the bigWig uses '22' instead of 'chr22'. Check with:")
         print("     python -c \"import pyBigWig; "
               "print(list(pyBigWig.open('data/raw/phyloP.bw').chroms())[:5])\"")
@@ -51,28 +51,29 @@ def main() -> int:
     w = cons.weights(CHROM, LO, LO + N, tokens)
     print(f"  weights mean {w.mean():.6f}  min {w.min():.3f}  max {w.max():.3f}")
     if abs(w.mean() - 1.0) > 1e-3:
-        print("  🔴 mean-normalisation is broken. Turning conservation on would")
-        print("     also silently rescale the gradient, confounding the ablation.")
+        print("  IMPORTANT: mean-normalisation is broken. Turning")
+        print("     conservation on would also silently rescale the")
+        print("     gradient, confounding the ablation.")
         return 1
 
     # 3. Repeat down-weighting actually happens.
     rep, non = w[tokens >= 6], w[tokens < 4]
     if len(rep) < 50 or len(non) < 50:
-        print(f"  ⚠️  window has too few of one class (repeat {len(rep)}, "
+        print(f"  WARNING: window has too few of one class (repeat {len(rep)}, "
               f"non-repeat {len(non)}): try another locus before believing this")
     else:
         print(f"  repeat mean {rep.mean():.3f}  vs  non-repeat {non.mean():.3f}")
         if rep.mean() >= non.mean():
-            print("  🔴 repeats are not being down-weighted. Check that the")
+            print("  IMPORTANT: repeats are not being down-weighted. Check that the")
             print("     `tokens >= 6` test matches the stage-2 encoding.")
             return 1
 
     # 4. The control arm is a true no-op, to the bit.
     off = ConservationWeights(ConservationConfig(enabled=False))
     if not (off.weights(CHROM, LO, LO + 100, tokens[:100]) == 1.0).all():
-        print("  🔴 enabled=False is not returning exactly 1.0")
+        print("  IMPORTANT: enabled=False is not returning exactly 1.0")
         return 1
-    print("  ✓ enabled=False gives exactly 1.0 everywhere")
+    print("  OK: enabled=False gives exactly 1.0 everywhere")
 
     # 5. repeat_weight is a LIVE knob. This is the un-ablated constant that
     #    GPN-Star inherited and never tested, and testing it is half our
@@ -86,16 +87,17 @@ def main() -> int:
     print(f"  repeat/non ratio: repeat_weight=0.1 -> {ratio_lo:.3f}, "
           f"repeat_weight=1.0 -> {ratio_hi:.3f}")
     if ratio_hi <= ratio_lo * 1.5:
-        print("  🔴 repeat_weight does not change the weights. The ablation is dead.")
+        print("  IMPORTANT: repeat_weight does not change the weights.")
+        print("     The ablation is dead.")
         return 1
 
     # 6. Off-the-end intervals return zeros rather than raising: the sampler
     #    will draw windows that run past a chromosome end.
     tail = cons.phylop(CHROM, 999_000_000, 999_001_000)
     assert tail.shape == (1000,) and not np.isnan(tail).any()
-    print("  ✓ off-the-end interval returns zeros, no exception, no NaN")
+    print("  OK: off-the-end interval returns zeros, no exception, no NaN")
 
-    print("\n  ✓ stage 3 gate passed")
+    print("\n  OK: stage 3 gate passed")
     return 0
 
 

@@ -25,7 +25,7 @@ import numpy as np
 class ConservationConfig:
     phylop: str | Path = "data/raw/phyloP.bw"
     phastcons: str | Path = "data/raw/phastCons.bw"
-    repeat_weight: float = 0.1     # ⭐ the un-ablated constant. Our experiment.
+    repeat_weight: float = 0.1     # IMPORTANT: the un-ablated constant. Our experiment.
     phylop_floor: float = 1.0      # max(phyloP, floor)
     phastcons_eps: float = 0.1     # keeps neutral positions from going to zero
     smooth_bp: int = 7             # phastCons smoothing window

@@ -17,7 +17,7 @@ def test_uppercase_maps_to_0_3():
 
 
 def test_lowercase_is_preserved_as_6_9():
-    """🔴 The single most important test in the repo. If this fails the repeat
+    """IMPORTANT: The single most important test in the repo. If this fails the repeat
     annotation is being destroyed and the repeat_weight ablation is dead."""
     assert encode(b"acgt").tolist() == [6, 7, 8, 9]
 

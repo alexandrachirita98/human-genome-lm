@@ -178,7 +178,7 @@ def build_conserved_index(corpus="data/corpus", window=1024, stride=4096,
         score=score[keep],
         threshold=np.float32(thr),
     )
-    print(f"✓ {int(keep.sum()):,} / {len(score):,} windows kept "
+    print(f"OK: {int(keep.sum()):,} / {len(score):,} windows kept "
           f"(mean phyloP >= {thr:.3f}) -> {out}")
     return out
 

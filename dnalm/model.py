@@ -1,1 +1,149 @@
-"""TODO: stage model."""
+"""The body (encoder) + head #1 (MLM). Implements DnaEncoder.
+
+Sizes come from GPN-Star's 25M config: hidden 512, FFN 2048,
+8 heads x 64, 8-12 blocks. A pilot run on the cluster picks the final depth.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, asdict
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from .genome import VOCAB_SIZE, MASK_TOKEN, PAD_TOKEN, N_TOKEN
+
+N_BASES = 4     # head #1 only ever predicts A C G T
+
+
+@dataclass
+class ModelConfig:
+    vocab_size: int = VOCAB_SIZE
+    hidden: int = 512
+    layers: int = 10
+    heads: int = 8
+    ffn: int = 2048
+    max_len: int = 2048
+    dropout: float = 0.1
+
+    def params_millions(self) -> float:
+        """Closed-form parameter count, for the pilot's size sweep."""
+        per_layer = 4 * self.hidden ** 2 + 2 * self.hidden * self.ffn
+        return (self.vocab_size * self.hidden        # embeddings (tiny! 11 rows)
+                + self.max_len * self.hidden         # learned positions
+                + self.layers * per_layer
+                + self.hidden * N_BASES) / 1e6
+
+
+class DnaLM(nn.Module):
+    def __init__(self, cfg: ModelConfig | None = None):
+        super().__init__()
+        self.cfg = cfg or ModelConfig()
+        c = self.cfg
+        self.hidden_size = c.hidden
+
+        self.tok = nn.Embedding(c.vocab_size, c.hidden, padding_idx=PAD_TOKEN)
+        self.pos = nn.Embedding(c.max_len, c.hidden)
+        self.drop = nn.Dropout(c.dropout)
+
+        layer = nn.TransformerEncoderLayer(
+            d_model=c.hidden, nhead=c.heads, dim_feedforward=c.ffn,
+            dropout=c.dropout, activation="gelu",
+            batch_first=True,
+            norm_first=True,      # pre-LN: stable without a warmup babysitter
+        )
+        self.encoder = nn.TransformerEncoder(layer, num_layers=c.layers,
+                                             enable_nested_tensor=False)
+        self.norm = nn.LayerNorm(c.hidden)
+        self.lm_head = nn.Linear(c.hidden, N_BASES)   # head #1, thrown away later
+
+        self.apply(self._init)
+
+    @staticmethod
+    def _init(m: nn.Module) -> None:
+        if isinstance(m, (nn.Linear, nn.Embedding)):
+            nn.init.normal_(m.weight, std=0.02)
+            if isinstance(m, nn.Linear) and m.bias is not None:
+                nn.init.zeros_(m.bias)
+
+    # ── the DnaEncoder protocol ──────────────────────────────────────────────
+    def embed(self, tokens: torch.Tensor) -> torch.Tensor:
+        """(B, L) -> (B, L, hidden). No head. Stage 2 and the frozen probe."""
+        B, L = tokens.shape
+        if L > self.cfg.max_len:
+            raise ValueError(f"sequence {L} > max_len {self.cfg.max_len}")
+        pos = torch.arange(L, device=tokens.device).unsqueeze(0).expand(B, L)
+        h = self.drop(self.tok(tokens) + self.pos(pos))
+        h = self.encoder(h, src_key_padding_mask=(tokens == PAD_TOKEN))
+        return self.norm(h)
+
+    def logits(self, tokens: torch.Tensor) -> torch.Tensor:
+        """(B, L) -> (B, L, 4). Head #1."""
+        return self.lm_head(self.embed(tokens))
+
+    # ── checkpointing ────────────────────────────────────────────────────────
+    def save(self, path, **extra) -> None:
+        torch.save({"cfg": asdict(self.cfg),
+                    "state": self.state_dict(), **extra}, path)
+
+    @classmethod
+    def load(cls, path, map_location="cpu", strict: bool = True):
+        ck = torch.load(path, map_location=map_location, weights_only=False)
+        m = cls(ModelConfig(**ck["cfg"]))
+        m.load_state_dict(ck["state"], strict=strict)
+        return m, ck
+
+
+def mask_tokens(tokens: torch.Tensor, rng: torch.Generator, p: float = 0.15):
+    """BERT masking, adapted for DNA.
+
+    Returns (inputs, targets) where targets is -100 everywhere we don't score.
+
+    Two DNA-specific details:
+      * Targets are collapsed to 0-3 with `% 6`, so a soft-masked `a` (id 6) has
+        target A (0). The model predicts the BASE; the case is an input feature,
+        not something to predict.
+      * N and PAD are never masked: there is no right answer there.
+    """
+    maskable = tokens < N_TOKEN  # 0-3 ... plus repeats, added next
+    maskable |= (tokens >= 6) & (tokens <= 9)
+
+    r = torch.rand(tokens.shape, generator=rng, device=tokens.device)
+    chosen = maskable & (r < p)
+
+    targets = torch.full_like(tokens, -100)
+    targets[chosen] = tokens[chosen] % 6          # 6..9 -> 0..3, 0..3 unchanged
+
+    inputs = tokens.clone()
+    # 80 / 10 / 10 as in BERT: MASK / random base / unchanged. The 10% unchanged
+    # is what stops the model only ever looking at MASK positions.
+    r2 = torch.rand(tokens.shape, generator=rng, device=tokens.device)
+    inputs[chosen & (r2 < 0.8)] = MASK_TOKEN
+    rnd = chosen & (r2 >= 0.8) & (r2 < 0.9)
+    inputs[rnd] = torch.randint(0, N_BASES, (int(rnd.sum()),),
+                                generator=rng, device=tokens.device,
+                                dtype=tokens.dtype)
+    return inputs, targets
+
+
+def weighted_mlm_loss(logits: torch.Tensor, targets: torch.Tensor,
+                       weights: torch.Tensor | None = None) -> torch.Tensor:
+    """Cross-entropy at masked positions only, times the conservation weight.
+
+    Conservation weighting, in four lines. Pass weights=None for the
+    uniform control arm.
+    """
+    flat_logits = logits.reshape(-1, logits.size(-1))
+    flat_tgt = targets.reshape(-1)
+    per_pos = F.cross_entropy(flat_logits, flat_tgt,
+                              ignore_index=-100, reduction="none")
+    keep = flat_tgt != -100
+    if not keep.any():
+        return logits.sum() * 0.0          # keeps the graph alive, returns 0
+
+    if weights is None:
+        return per_pos[keep].mean()
+    w = weights.reshape(-1)[keep]
+    # Weighted MEAN, not weighted sum: the loss stays comparable in magnitude to
+    # the unweighted arm, so ln(4) = 1.386 still means "random guessing".
+    return (per_pos[keep] * w).sum() / w.sum().clamp_min(1e-8)

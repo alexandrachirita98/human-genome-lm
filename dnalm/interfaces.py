@@ -74,7 +74,8 @@ class MetricsRow(TypedDict):
     stratum: str        # "all" or a consequence category
     n: int
     n_pos: int
-    pos_rate: float     # ⭐ AUPRC is meaningless without this printed next to it
+    # IMPORTANT: AUPRC is meaningless without this printed next to it
+    pos_rate: float
     auroc: float
     auprc: float
     auroc_lo: float     # 95% bootstrap CI
