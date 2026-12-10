@@ -56,60 +56,69 @@ def split_of(chrom: str) -> str:
     return {"chr21": "val", "chr22": "test"}.get(chrom, "train")
 
 
-def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--raw", default="data/raw/variant_summary.txt.gz")
-    ap.add_argument("--out", default="data/variants/clinvar.parquet")
-    ap.add_argument("--assembly", default="GRCh38")
-    args = ap.parse_args()
+def consequence(name: str) -> str:
+    """Parse the HGVS-ish Name field. Crude, and good enough for bucketing."""
+    s = str(name)
+    if "p." in s and "=" not in s:
+        return "missense"
+    if "p.Ter" in s or "*" in s:
+        return "nonsense"
+    if "p.(=)" in s or "p.=" in s:
+        return "synonymous"
+    if "+1" in s or "+2" in s or "-1" in s or "-2" in s:
+        return "splice"
+    if "c." in s and ("+" in s or "-" in s):
+        return "intronic"
+    return "other"
 
-    raw = Path(args.raw)
-    if not raw.exists():
-        raise SystemExit(f"{raw} missing. Download it on the LOGIN node:\n"
-                         f"  curl -L -o {raw} {URL}")
 
-    cols = ["Type", "ClinicalSignificance", "ReviewStatus", "Assembly",
-            "Chromosome", "Start", "ReferenceAlleleVCF", "AlternateAlleleVCF",
-            "GeneSymbol", "Name"]
-    df = pd.read_csv(raw, sep="\t", usecols=cols, low_memory=False,
-                     dtype={"Chromosome": str})
-    print(f"raw rows                 {len(df):,}")
+COLS = ["Type", "ClinicalSignificance", "ReviewStatus", "Assembly",
+        "Chromosome", "Start", "ReferenceAlleleVCF", "AlternateAlleleVCF",
+        "GeneSymbol", "Name"]
 
-    df = df[df.Assembly == args.assembly]
+
+class Counts:
+    """The four row counters the stage-7 output prints, accumulated per chunk."""
+
+    def __init__(self) -> None:
+        self.raw = self.snv = self.labelled = self.starred = 0
+        self.vus = 0
+
+
+def filter_chunk(df: pd.DataFrame, assembly: str, c: Counts) -> pd.DataFrame:
+    """Every stage-7.1 filter, applied to one chunk.
+
+    All of these are row-wise, so filtering per chunk and concatenating gives
+    exactly the same table as filtering the whole frame at once. Doing it per
+    chunk is what keeps peak memory at one chunk instead of the full 438 MB
+    gzip expanded in RAM, which is what the OOM killer was reacting to.
+
+    The `Name` column is dropped here, as soon as consequence() has read it:
+    it is long HGVS text and by far the largest column, and nothing downstream
+    needs the raw string.
+    """
+    c.raw += len(df)
+
+    df = df[df.Assembly == assembly]
     df = df[df.Type == "single nucleotide variant"]
-    print(f"GRCh38 SNVs              {len(df):,}")
+    c.snv += len(df)
 
     sig = df.ClinicalSignificance.str.lower().str.strip()
     df = df.assign(label=sig.map(
         lambda s: 1 if s in PATHOGENIC else (0 if s in BENIGN else -1)))
-    n_vus = int((df.label == -1).sum())
+    c.vus += int((df.label == -1).sum())
     df = df[df.label >= 0]
-    print(f"labelled (VUS dropped: {n_vus:,})  {len(df):,}")
+    c.labelled += len(df)
 
     df = df.assign(review_stars=df.ReviewStatus.str.lower().str.strip().map(STARS)
                    .fillna(0).astype(int))
     df = df[df.review_stars >= 1]
-    print(f"review_stars >= 1        {len(df):,}")
+    c.starred += len(df)
 
-    for c in ("ReferenceAlleleVCF", "AlternateAlleleVCF"):
-        df = df[df[c].isin(list("ACGT"))]
+    for col in ("ReferenceAlleleVCF", "AlternateAlleleVCF"):
+        df = df[df[col].isin(list("ACGT"))]
 
-    def consequence(name: str) -> str:
-        """Parse the HGVS-ish Name field. Crude, and good enough for bucketing."""
-        s = str(name)
-        if "p." in s and "=" not in s:
-            return "missense"
-        if "p.Ter" in s or "*" in s:
-            return "nonsense"
-        if "p.(=)" in s or "p.=" in s:
-            return "synonymous"
-        if "+1" in s or "+2" in s or "-1" in s or "-2" in s:
-            return "splice"
-        if "c." in s and ("+" in s or "-" in s):
-            return "intronic"
-        return "other"
-
-    out = pd.DataFrame({
+    return pd.DataFrame({
         "chrom": "chr" + df.Chromosome.astype(str),
         "pos": df.Start.astype(int),
         "ref": df.ReferenceAlleleVCF,
@@ -120,7 +129,59 @@ def main() -> None:
         "review_stars": df.review_stars,
         "source": "clinvar",
     })
-    out = out[out.chrom.isin(TRAIN + ["chr21", "chr22"])]
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--raw", default="data/raw/variant_summary.txt.gz")
+    ap.add_argument("--out", default="data/variants/clinvar.parquet")
+    ap.add_argument("--assembly", default="GRCh38")
+    ap.add_argument("--chunksize", type=int, default=500_000,
+                    help="rows per read_csv chunk. Lower it if the build is "
+                         "still OOM-killed on a memory-capped node.")
+    args = ap.parse_args()
+
+    raw = Path(args.raw)
+    if not raw.exists():
+        raise SystemExit(f"{raw} missing. Download it on the LOGIN node:\n"
+                         f"  curl -L -o {raw} {URL}")
+
+    # Read in chunks and filter each one before keeping it. ClinVar's TSV is
+    # ~440 MB gzipped and several GB expanded, and `low_memory=False` buffers
+    # every column before inferring dtypes: together that is an OOM on a shared
+    # login node. The filters are all row-wise, so the result is identical.
+    counts = Counts()
+    kept = []
+    # No `low_memory=False` here: it is what made the single-shot read buffer
+    # every column before inferring dtypes, and pandas ignores it when
+    # chunking anyway. Chromosome is the one column whose dtype must be pinned,
+    # because chr 1-22 would otherwise infer as int in some chunks and object
+    # in the chunk that first contains X, Y or MT.
+    for chunk in pd.read_csv(raw, sep="\t", usecols=COLS,
+                             dtype={"Chromosome": str},
+                             chunksize=args.chunksize):
+        out_chunk = filter_chunk(chunk, args.assembly, counts)
+        if len(out_chunk):
+            kept.append(out_chunk)
+        del chunk
+
+    print(f"raw rows                 {counts.raw:,}")
+    print(f"GRCh38 SNVs              {counts.snv:,}")
+    print(f"labelled (VUS dropped: {counts.vus:,})  {counts.labelled:,}")
+    print(f"review_stars >= 1        {counts.starred:,}")
+
+    if not kept:
+        raise SystemExit(
+            "no rows survived the filters. Check PATHOGENIC/BENIGN against\n"
+            "  python -c \"import pandas as pd; "
+            "print(pd.read_csv('%s', sep='\\t', "
+            "usecols=['ClinicalSignificance'], nrows=200000)"
+            ".ClinicalSignificance.value_counts().head(20))\"" % raw)
+
+    df = pd.concat(kept, ignore_index=True)
+    del kept
+
+    out = df[df.chrom.isin(TRAIN + ["chr21", "chr22"])].copy()
     out["split"] = out.chrom.map(split_of)
     out = out.drop_duplicates(["chrom", "pos", "ref", "alt"])
 
