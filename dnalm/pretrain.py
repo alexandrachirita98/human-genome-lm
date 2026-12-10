@@ -45,6 +45,10 @@ class TrainConfig:
     max_hours: float = 0.0            # >0: stop cleanly before the walltime
     stop_at: int = 0                  # >0: stop cleanly AT this step (resume test)
     use_conservation: bool = True     # the headline A/B
+    # Which split validate() measures. "val" (chr21) for every real run; the
+    # smoke run moves it to "test" (chr22) because data/corpus_mini holds only
+    # chr21 and chr22, so chr21 is already the smoke run's TRAIN split.
+    val_split: str = "val"
     model: ModelConfig = field(default_factory=ModelConfig)
     genome: GenomeConfig = field(default_factory=GenomeConfig)
 
@@ -82,7 +86,7 @@ class Trainer:
         gcfg.conservation = ConservationConfig(
             **{**asdict(gcfg.conservation), "enabled": cfg.use_conservation})
         self.train_genome = Genome(gcfg)
-        val_cfg = GenomeConfig(**{**asdict(gcfg), "split": "val",
+        val_cfg = GenomeConfig(**{**asdict(gcfg), "split": cfg.val_split,
                                   "sampling": "uniform", "rc_augment": False})
         val_cfg.conservation = gcfg.conservation
         self.val_genome = Genome(val_cfg)
@@ -288,6 +292,12 @@ def main() -> None:
         cfg.ckpt_every_min = 0.0          # checkpoint every step, so resume is testable
         cfg.model = ModelConfig(hidden=128, layers=2, heads=4, ffn=256, max_len=512)
         cfg.genome.window = 256
+        # data/corpus_mini is built with --limit-chroms chr21 chr22, so the
+        # 22-chromosome train split does not exist in it. Train on chr21 (the
+        # "val" split) and validate on chr22 (the "test" split): the two are
+        # still different chromosomes, which is all the smoke run needs. This is
+        # what the --smoke help text means by "chr21/22 only".
+        cfg.genome.split, cfg.val_split = "val", "test"
 
     for k, attr in (("steps", "steps"), ("batch_size", "batch_size"),
                     ("seed", "seed"), ("max_hours", "max_hours"),
