@@ -83,6 +83,7 @@ class Counts:
     def __init__(self) -> None:
         self.raw = self.snv = self.labelled = self.starred = 0
         self.vus = 0
+        self.acgt = 0      # survived both the ACGT and the ref != alt filters
 
 
 def filter_chunk(df: pd.DataFrame, assembly: str, c: Counts) -> pd.DataFrame:
@@ -117,6 +118,15 @@ def filter_chunk(df: pd.DataFrame, assembly: str, c: Counts) -> pd.DataFrame:
 
     for col in ("ReferenceAlleleVCF", "AlternateAlleleVCF"):
         df = df[df[col].isin(list("ACGT"))]
+    # ref == alt is not a substitution. ClinVar carries a small number of rows
+    # whose VCF allele columns are equal (placeholder or mismatched against
+    # Type), and they pass the ACGT check above while describing no variant at
+    # all. Stage 8 would score them as "the alternative allele is the reference
+    # allele", whose LLR is 0 by construction, so they are pure noise in every
+    # metric. The stage-7 gate asserts their absence; this is the filter that
+    # makes that assertion true.
+    df = df[df.ReferenceAlleleVCF != df.AlternateAlleleVCF]
+    c.acgt += len(df)
 
     return pd.DataFrame({
         "chrom": "chr" + df.Chromosome.astype(str),
@@ -169,6 +179,7 @@ def main() -> None:
     print(f"GRCh38 SNVs              {counts.snv:,}")
     print(f"labelled (VUS dropped: {counts.vus:,})  {counts.labelled:,}")
     print(f"review_stars >= 1        {counts.starred:,}")
+    print(f"ACGT SNVs, ref != alt    {counts.acgt:,}")
 
     if not kept:
         raise SystemExit(
