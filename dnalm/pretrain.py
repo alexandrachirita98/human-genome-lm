@@ -1,1 +1,316 @@
-"""TODO: stage pretrain."""
+#!/usr/bin/env python3
+"""Stage 1: masked-language-model pre-training. Checkpoints hourly, resumes.
+
+Run:
+  python -m dnalm.pretrain --steps 200 --smoke
+  python -m dnalm.pretrain --config configs/main.json --out runs/main
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import signal
+import time
+from dataclasses import dataclass, asdict, field
+from pathlib import Path
+
+import numpy as np
+import torch
+
+from .conserve import ConservationConfig
+from .genome import Genome, GenomeConfig
+from .model import DnaLM, ModelConfig, mask_tokens, weighted_mlm_loss
+
+LN4 = math.log(4)     # 1.386, the "random guessing" line.
+
+
+@dataclass
+class TrainConfig:
+    steps: int = 200_000
+    batch_size: int = 32
+    lr: float = 1e-4
+    weight_decay: float = 0.01
+    warmup: int = 2_000
+    grad_clip: float = 1.0
+    mask_prob: float = 0.15
+    accum: int = 1
+    bf16: bool = True
+    seed: int = 1
+    log_every: int = 50
+    val_every: int = 2_000
+    val_batches: int = 20
+    ckpt_every_min: float = 60.0      # wall-clock, so it survives any speed
+    max_hours: float = 0.0            # >0: stop cleanly before the walltime
+    stop_at: int = 0                  # >0: stop cleanly AT this step (resume test)
+    use_conservation: bool = True     # the headline A/B
+    model: ModelConfig = field(default_factory=ModelConfig)
+    genome: GenomeConfig = field(default_factory=GenomeConfig)
+
+
+class Trainer:
+    def __init__(self, cfg: TrainConfig, out: Path):
+        self.cfg, self.out = cfg, Path(out)
+        self.out.mkdir(parents=True, exist_ok=True)
+        (self.out / "config.json").write_text(json.dumps(asdict(cfg), indent=2,
+                                                         default=str))
+
+        self.dev = "cuda" if torch.cuda.is_available() else "cpu"
+        print(f"device {self.dev}", flush=True)     # the line to grep for in logs
+        if self.dev == "cuda":
+            print(f"  {torch.cuda.get_device_name(0)}", flush=True)
+
+        # IMPORTANT: Seed the GLOBAL torch RNG before the model exists. Weight
+        # init (`self.apply(self._init)`) and dropout both draw from the global
+        # stream, not from self.trng, so without this two runs with the same
+        # --seed produce DIFFERENT models and no resume can ever be bit-exact.
+        torch.manual_seed(cfg.seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(cfg.seed)
+
+        self.model = DnaLM(cfg.model).to(self.dev)
+        print(f"params {cfg.model.params_millions():.1f}M", flush=True)
+
+        self.opt = torch.optim.AdamW(self.model.parameters(), lr=cfg.lr,
+                                     weight_decay=cfg.weight_decay,
+                                     betas=(0.9, 0.98))
+        self.sched = torch.optim.lr_scheduler.LambdaLR(self.opt, self._lr_lambda)
+        self.amp = cfg.bf16 and self.dev == "cuda"
+
+        gcfg = cfg.genome
+        gcfg.conservation = ConservationConfig(
+            **{**asdict(gcfg.conservation), "enabled": cfg.use_conservation})
+        self.train_genome = Genome(gcfg)
+        val_cfg = GenomeConfig(**{**asdict(gcfg), "split": "val",
+                                  "sampling": "uniform", "rc_augment": False})
+        val_cfg.conservation = gcfg.conservation
+        self.val_genome = Genome(val_cfg)
+
+        self.step = 0
+        self.rng = np.random.default_rng(cfg.seed)
+        self.trng = torch.Generator(device=self.dev).manual_seed(cfg.seed)
+        self.t0 = time.time()
+        self._last_ckpt = time.time()
+        self._stop = False
+        # SIGTERM is what SLURM sends before SIGKILL. Catch it, checkpoint, exit
+        # cleanly: this is what turns a walltime kill into a resumable pause.
+        signal.signal(signal.SIGTERM, self._on_term)
+        signal.signal(signal.SIGINT, self._on_term)
+
+    def _on_term(self, *_):
+        print("\n[signal] received — checkpointing and stopping", flush=True)
+        self._stop = True
+
+    def _lr_lambda(self, step: int) -> float:
+        if step < self.cfg.warmup:
+            return (step + 1) / self.cfg.warmup
+        prog = (step - self.cfg.warmup) / max(1, self.cfg.steps - self.cfg.warmup)
+        return 0.5 * (1.0 + math.cos(math.pi * min(1.0, prog)))      # cosine decay
+
+    # ── one step ─────────────────────────────────────────────────────────────
+    def _batch(self, genome: Genome, rng):
+        t, w = genome.sample(self.cfg.batch_size, rng)
+        return (torch.from_numpy(t).to(self.dev),
+                torch.from_numpy(w).to(self.dev))
+
+    def train_step(self) -> float:
+        self.model.train()
+        self.opt.zero_grad(set_to_none=True)
+        total = 0.0
+        for _ in range(self.cfg.accum):
+            tokens, weights = self._batch(self.train_genome, self.rng)
+            inputs, targets = mask_tokens(tokens, self.trng, self.cfg.mask_prob)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.amp):
+                logits = self.model.logits(inputs)
+                loss = weighted_mlm_loss(
+                    logits, targets,
+                    weights if self.cfg.use_conservation else None)
+            (loss / self.cfg.accum).backward()
+            total += loss.item()
+        torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip)
+        self.opt.step()
+        self.sched.step()
+        return total / self.cfg.accum
+
+    @torch.no_grad()
+    def validate(self) -> dict:
+        """Held-out-chromosome loss. Always UNWEIGHTED, so the weighted and
+        uniform arms are measured on the same ruler."""
+        self.model.eval()
+        rng = np.random.default_rng(12345)       # fixed: same windows every time
+        trng = torch.Generator(device=self.dev).manual_seed(12345)
+        losses = []
+        for _ in range(self.cfg.val_batches):
+            tokens, _ = self._batch(self.val_genome, rng)
+            inputs, targets = mask_tokens(tokens, trng, self.cfg.mask_prob)
+            with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.amp):
+                loss = weighted_mlm_loss(self.model.logits(inputs), targets, None)
+            losses.append(loss.item())
+        val = float(np.mean(losses))
+        return {"val_loss": val, "val_ppl": math.exp(val),
+                "vs_random": val - LN4}          # negative = better than chance
+
+    # ── checkpoints ──────────────────────────────────────────────────────────
+    def save(self, tag: str = "last") -> Path:
+        p = self.out / f"ckpt_{tag}.pt"
+        tmp = p.with_suffix(".pt.tmp")
+        torch.save({
+            "cfg": asdict(self.cfg.model),
+            "state": self.model.state_dict(),
+            "opt": self.opt.state_dict(),
+            "sched": self.sched.state_dict(),
+            "step": self.step,
+            "np_rng": self.rng.bit_generator.state,     # the one people forget
+            "torch_rng": self.trng.get_state(),
+            # IMPORTANT: The GLOBAL stream too: dropout draws from it every
+            # step, so a resume that restores only self.trng replays different
+            # dropout masks and silently diverges from here on.
+            "torch_global_rng": torch.get_rng_state(),
+            "elapsed": time.time() - self.t0,
+            "train_cfg": asdict(self.cfg),
+        }, tmp)
+        os.replace(tmp, p)       # atomic: a kill mid-save can't corrupt ckpt
+        return p
+
+    def resume(self, path: Path | None = None) -> bool:
+        p = Path(path) if path else self.out / "ckpt_last.pt"
+        if not p.exists():
+            print(f"no checkpoint at {p}, starting fresh", flush=True)
+            return False
+        ck = torch.load(p, map_location=self.dev, weights_only=False)
+        self.model.load_state_dict(ck["state"])
+        self.opt.load_state_dict(ck["opt"])
+        self.sched.load_state_dict(ck["sched"])
+        self.step = ck["step"]
+        self.rng.bit_generator.state = ck["np_rng"]
+        self.trng.set_state(ck["torch_rng"])
+        if "torch_global_rng" in ck:
+            torch.set_rng_state(ck["torch_global_rng"].cpu().to(torch.uint8))
+        self.t0 = time.time() - ck.get("elapsed", 0.0)
+        print(f"✓ resumed from {p} at step {self.step} "
+              f"({ck.get('elapsed', 0) / 3600:.2f}h elapsed)", flush=True)
+        return True
+
+    # ── the loop ─────────────────────────────────────────────────────────────
+    def run(self) -> None:
+        log = (self.out / "metrics.jsonl").open("a")
+        window, tic = [], time.time()
+
+        while self.step < self.cfg.steps and not self._stop:
+            window.append(self.train_step())
+            self.step += 1
+
+            if self.step % self.cfg.log_every == 0:
+                dt = time.time() - tic
+                sps = self.cfg.log_every / dt
+                rec = {
+                    "step": self.step,
+                    "loss": float(np.mean(window)),
+                    "lr": self.sched.get_last_lr()[0],
+                    "steps_per_sec": sps,
+                    # tokens/sec is the number the pilot actually needs
+                    "tokens_per_sec": sps * self.cfg.batch_size
+                                      * self.cfg.genome.window * self.cfg.accum,
+                    "hours": (time.time() - self.t0) / 3600,
+                }
+                print(json.dumps(rec), flush=True)
+                log.write(json.dumps(rec) + "\n"); log.flush()
+                window, tic = [], time.time()
+
+            if self.step % self.cfg.val_every == 0:
+                v = self.validate() | {"step": self.step}
+                print(json.dumps(v), flush=True)
+                log.write(json.dumps(v) + "\n"); log.flush()
+                tic = time.time()        # don't bill validation to throughput
+
+            if (time.time() - self._last_ckpt) / 60 >= self.cfg.ckpt_every_min:
+                self.save("last")
+                self.save(f"step{self.step}")      # keep the eval-curve series
+                self._last_ckpt = time.time()
+                print(f"[ckpt] step {self.step}", flush=True)
+
+            if self.cfg.max_hours and (time.time() - self.t0) / 3600 >= self.cfg.max_hours:
+                print("[walltime] budget reached, stopping cleanly", flush=True)
+                break
+
+            # Deterministic mid-run stop, for the stage-6 resume gate. It leaves
+            # cfg.steps alone, so the LR schedule is identical to an
+            # uninterrupted run, which is what makes the comparison valid.
+            if self.cfg.stop_at and self.step >= self.cfg.stop_at:
+                print(f"[stop-at] reached step {self.step}, stopping cleanly",
+                      flush=True)
+                break
+
+        self.save("last")
+        self.save("final" if self.step >= self.cfg.steps else f"step{self.step}")
+        v = self.validate()
+        print(json.dumps({"done": True, "step": self.step, **v}), flush=True)
+        log.write(json.dumps({"done": True, "step": self.step, **v}) + "\n")
+        log.close()
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="runs/dev")
+    ap.add_argument("--config", help="JSON overriding any TrainConfig field")
+    ap.add_argument("--steps", type=int)
+    ap.add_argument("--batch-size", type=int)
+    ap.add_argument("--window", type=int)
+    ap.add_argument("--layers", type=int)
+    # Phase C needs this: the pilot sweeps width, not just depth.
+    ap.add_argument("--hidden", type=int, help="model width; pilot sweeps this")
+    ap.add_argument("--seed", type=int)
+    ap.add_argument("--max-hours", type=float)
+    ap.add_argument("--stop-at", type=int,
+                    help="stop cleanly at this step without changing the LR "
+                         "schedule; used by the stage-6 resume gate")
+    ap.add_argument("--corpus", default=None)
+    ap.add_argument("--sampling", choices=["uniform", "conserved"])
+    ap.add_argument("--no-conservation", action="store_true",
+                    help="uniform loss weights, the control arm")
+    # Phase E experiment 5 needs this.
+    ap.add_argument("--no-rc-augment", action="store_true",
+                    help="turn off reverse-complement augmentation (experiment 5)")
+    ap.add_argument("--repeat-weight", type=float,
+                    help="the un-ablated GPN-Star constant. 0.1 default, 1.0 off")
+    ap.add_argument("--resume", nargs="?", const="auto", default=None)
+    ap.add_argument("--smoke", action="store_true",
+                    help="tiny model, 50 steps, chr21/22 only")
+    args = ap.parse_args()
+
+    cfg = TrainConfig(**json.loads(Path(args.config).read_text())) \
+        if args.config else TrainConfig()
+
+    if args.smoke:
+        cfg.steps, cfg.batch_size, cfg.warmup = 50, 4, 5
+        cfg.log_every, cfg.val_every, cfg.val_batches = 10, 25, 2
+        cfg.ckpt_every_min = 0.0          # checkpoint every step, so resume is testable
+        cfg.model = ModelConfig(hidden=128, layers=2, heads=4, ffn=256, max_len=512)
+        cfg.genome.window = 256
+
+    for k, attr in (("steps", "steps"), ("batch_size", "batch_size"),
+                    ("seed", "seed"), ("max_hours", "max_hours"),
+                    ("stop_at", "stop_at")):
+        if getattr(args, k) is not None:
+            setattr(cfg, attr, getattr(args, k))
+    if args.window:   cfg.genome.window = args.window
+    if args.layers:   cfg.model.layers = args.layers
+    if args.hidden:
+        cfg.model.hidden = args.hidden
+        cfg.model.ffn = 4 * args.hidden      # keep the 4x FFN ratio
+    if args.corpus:   cfg.genome.corpus = args.corpus
+    if args.sampling: cfg.genome.sampling = args.sampling
+    if args.no_conservation: cfg.use_conservation = False
+    if args.no_rc_augment:   cfg.genome.rc_augment = False
+    if args.repeat_weight is not None:
+        cfg.genome.conservation.repeat_weight = args.repeat_weight
+
+    t = Trainer(cfg, Path(args.out))
+    if args.resume:
+        t.resume(None if args.resume == "auto" else Path(args.resume))
+    t.run()
+
+
+if __name__ == "__main__":
+    main()
