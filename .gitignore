@@ -66,6 +66,7 @@ checkpoints/
 outputs/
 runs/
 logs/
+logs/
 wandb/
 *.ckpt
 *.pt
