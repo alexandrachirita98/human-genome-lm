@@ -17,8 +17,22 @@ module load libraries/cuda-13 2>/dev/null || true
 # Activating the env is what a non-interactive shell will NOT do for you.
 # Forgetting this line is the single most common batch-script bug.
 source $PROJ/envs/dnalm/bin/activate
-cd $PROJ/human-genome-lm        # NOT code/dnalm: see "Where to run things"
+
+# Run from the directory this script was submitted FROM, not a hardcoded path.
+# There are several copies of this repo on this account and only one has data/;
+# a hardcoded `cd` sent job 324297 to a clone with no corpus, where all three
+# array tasks died on `data/corpus/index.json` after reaching the GPU.
+# SLURM_SUBMIT_DIR is where sbatch was invoked, which is the copy you meant.
+cd "${SLURM_SUBMIT_DIR:-$(dirname "$(readlink -f "$0")")/..}"
+echo "cwd=$(pwd)"
 mkdir -p logs
+
+# Fail now, with a clear message, instead of a traceback 40 lines down.
+test -f data/corpus/index.json || {
+  echo "NO CORPUS at $(pwd)/data/corpus/index.json"
+  echo "  submit from the repo that has data/, or symlink it in."
+  exit 1
+}
 
 # (layers, hidden, window, batch): three points on the size axis.
 # Batch shrinks as the model grows so memory stays inside 40 GB.
