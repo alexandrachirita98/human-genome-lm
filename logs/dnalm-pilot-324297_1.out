@@ -1,0 +1,27 @@
+pilot 1: layers=10 hidden=512 window=1024 batch=32
+node=ucsx-ncit-gpu-wn100.grid.pub.ro job=324299
+fep@a61c9aa0-8de9-11ed-8ba9-6805cad58568.homes=/  273T  109T  165T  40% /export
+device cuda
+  NVIDIA A100-PCIE-40GB
+params 32.5M
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/export/home/acs/stud/a/alexandra.chirita98/human-genome-lm/dnalm/pretrain.py", line 350, in <module>
+    main()
+  File "/export/home/acs/stud/a/alexandra.chirita98/human-genome-lm/dnalm/pretrain.py", line 343, in main
+    t = Trainer(cfg, Path(args.out))
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/export/home/acs/stud/a/alexandra.chirita98/human-genome-lm/dnalm/pretrain.py", line 88, in __init__
+    self.train_genome = Genome(gcfg)
+                        ^^^^^^^^^^^^
+  File "/export/home/acs/stud/a/alexandra.chirita98/human-genome-lm/dnalm/genome.py", line 58, in __init__
+    self.index = json.loads((root / "index.json").read_text())
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib64/python3.12/pathlib.py", line 1027, in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/lib64/python3.12/pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'data/corpus/index.json'

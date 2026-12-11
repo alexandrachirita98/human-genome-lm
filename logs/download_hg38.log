@@ -1,0 +1,7 @@
+nohup: ignoring input
+→ https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.fa.gz
+** Resuming transfer from byte position 983659424
+  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
+                                 Dload  Upload   Total   Spent    Left  Speed
+  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:01 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0100   314    0   314    0     0    114      0 --:--:--  0:00:02 --:--:--   114
+FATAL: no lowercase in the first 20 MB: this is not the soft-masked hg38
