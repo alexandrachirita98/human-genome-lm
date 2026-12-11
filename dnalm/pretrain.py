@@ -171,6 +171,12 @@ class Trainer:
             # step, so a resume that restores only self.trng replays different
             # dropout masks and silently diverges from here on.
             "torch_global_rng": torch.get_rng_state(),
+            # And the CUDA stream. Dropout on a CUDA tensor draws from the
+            # per-device CUDA generator, NOT from the CPU global one above, so
+            # on a GPU a resume that restores only the CPU streams replays
+            # different dropout masks and diverges from the step it resumed at.
+            "cuda_rng": (torch.cuda.get_rng_state_all()
+                         if torch.cuda.is_available() else None),
             "elapsed": time.time() - self.t0,
             "train_cfg": asdict(self.cfg),
         }, tmp)
@@ -196,6 +202,19 @@ class Trainer:
         self.trng.set_state(ck["torch_rng"].cpu().to(torch.uint8))
         if "torch_global_rng" in ck:
             torch.set_rng_state(ck["torch_global_rng"].cpu().to(torch.uint8))
+        # Restore the CUDA stream only when this process actually has the same
+        # number of devices the checkpoint was written on: set_rng_state_all
+        # indexes by device, so a 2-GPU checkpoint resumed on 1 GPU would raise.
+        if ck.get("cuda_rng") is not None and torch.cuda.is_available():
+            states = [t.cpu().to(torch.uint8) for t in ck["cuda_rng"]]
+            if len(states) == torch.cuda.device_count():
+                torch.cuda.set_rng_state_all(states)
+            else:
+                print(f"WARNING: checkpoint has {len(states)} CUDA RNG states "
+                      f"but this host has {torch.cuda.device_count()} GPUs: "
+                      f"restoring device 0 only, dropout will not replay "
+                      f"bit-exactly", flush=True)
+                torch.cuda.set_rng_state(states[0], 0)
         self.t0 = time.time() - ck.get("elapsed", 0.0)
         print(f"✓ resumed from {p} at step {self.step} "
               f"({ck.get('elapsed', 0) / 3600:.2f}h elapsed)", flush=True)
