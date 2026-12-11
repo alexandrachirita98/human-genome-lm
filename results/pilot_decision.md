@@ -1,13 +1,15 @@
 # Pilot result and main-run size
 
 Measured on ucsx-ncit-gpu-wn100, NVIDIA A100-PCIE-40GB, torch 2.5.1+cu121,
-driver 615.71.09, 2026-12-11. Job 324297, three-way array, one hour each.
+driver 615.71.09, 2026-12-11. Job 324303, three-way array, one hour each.
+(Job 324297 was the earlier attempt; it died on a missing data/corpus before
+any training step and produced no numbers.)
 
-| layers | hidden | window | batch | params | steps/s | M letters/s | passes/24h |
-| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
-| 6 | 384 | 1024 | 64 | 11.4M | 5.54 | 0.36 | 10.16 |
-| 10 | 512 | 1024 | 32 | 32.5M | 5.62 | 0.18 | 5.15 |
-| 12 | 768 | 2048 | 12 | 86.5M | 2.80 | 0.07 | 1.92 |
+| layers | hidden | window | batch | params | steps/s | M letters/s | passes/24h | steps in 1h | val_loss |
+| :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- | :-- |
+| 6 | 384 | 1024 | 64 | 11.4M | 5.54 | 0.36 | 10.16 | 18,818 | 1.2416 |
+| 10 | 512 | 1024 | 32 | 32.5M | 5.62 | 0.18 | 5.15 | 19,210 | 1.2504 |
+| 12 | 768 | 2048 | 12 | 86.5M | 2.80 | 0.07 | 1.92 | 10,023 | 1.2717 |
 
 Every row reproduces from `steps/s x batch x window`, so the table is
 self-consistent. `throughput.py` discards the first half of each log, so these
@@ -81,3 +83,25 @@ appears.
 The pilot ran with `--steps 100000000 --max-hours 1.0`, so all three configs sat
 in warmup plus the flat top of the cosine for their entire hour. Their final
 losses are not a size comparison. Phase E does that, with real step counts.
+
+
+## Addendum: the LR never decayed in any pilot arm
+
+Checked against `pretrain.py:112`. At the step each arm stopped on, cosine
+progress was 0.017%, 0.017% and 0.008% of the decay, so the LR multiplier never
+left 0.99999993. Every arm trained at constant peak LR, visible directly in the
+`lr` column of `metrics.jsonl` (pinned at 9.9999993e-05 for thousands of steps).
+
+So the val_loss column ranks nothing. It is recorded as evidence, and its
+ordering supports the overhead finding rather than the size axis: L6, the
+smallest model, finished at the LOWEST val_loss (1.2416 against L10's 1.2504),
+because the fixed per-step cost let it process twice the tokens per step at the
+same wall clock. A data-budget effect, not a capacity effect, and it should
+reverse once the LR anneals and the larger model has enough passes to use its
+parameters.
+
+WARNING: phase E must NOT repeat the unreachable --steps. `jobs/experiment.sh`
+therefore computes a reachable `--steps` from the measured 5.62 steps/s
+(2.5h = 50,580 steps) and keeps `--max-hours` only as the clean-pause net.
+`pretrain.py` now prints a WARNING when `--steps` is unreachable inside
+`--max-hours`, so this cannot pass unnoticed again.
