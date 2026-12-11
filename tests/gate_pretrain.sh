@@ -23,7 +23,16 @@ CORPUS="${CORPUS:-data/corpus_mini}"
 STEPS=50          # the reference run
 STOP=20           # where check C interrupts it
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
+# On failure, show the log of whatever died and KEEP the directory. `set -e`
+# plus a silent cleanup trap is why a resume bug in check C shows up as a bare
+# "^^ FAILED" from gate_all.sh with the evidence already deleted: every run
+# here redirects to a log inside $TMP, so the trap was erasing the only record
+# of the error. Print the tail of the newest log, then say where the rest is.
+trap 'rc=$?; if (( rc )); then
+  last="$(ls -t "$TMP"/*.log 2>/dev/null | head -1)"
+  [[ -n "$last" ]] && { printf "\n\033[1;31m-- tail of %s --\033[0m\n" "$last"; tail -25 "$last"; }
+  printf "\n\033[1;31mgate_pretrain failed (exit %d); logs kept in %s\033[0m\n" "$rc" "$TMP"
+else rm -rf "$TMP"; fi' EXIT
 say() { printf '\n\033[1m── %s\033[0m\n' "$1"; }
 
 test -f "$CORPUS/index.json" || {

@@ -188,7 +188,12 @@ class Trainer:
         self.sched.load_state_dict(ck["sched"])
         self.step = ck["step"]
         self.rng.bit_generator.state = ck["np_rng"]
-        self.trng.set_state(ck["torch_rng"])
+        # Both RNG states must be restored as CPU uint8 tensors, whatever device
+        # the generator itself lives on. torch.load(map_location="cuda") above
+        # moved every tensor in the checkpoint to the GPU, and set_state rejects
+        # a non-CPU ByteTensor, so on a GPU node a resume dies here while the
+        # same code path is fine on a laptop. Normalise both the same way.
+        self.trng.set_state(ck["torch_rng"].cpu().to(torch.uint8))
         if "torch_global_rng" in ck:
             torch.set_rng_state(ck["torch_global_rng"].cpu().to(torch.uint8))
         self.t0 = time.time() - ck.get("elapsed", 0.0)
