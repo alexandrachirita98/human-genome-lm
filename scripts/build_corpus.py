@@ -50,26 +50,47 @@ def main() -> None:
     opener = gzip.open if args.fasta.endswith(".gz") else open
 
     chrom: str | None = None
-    chunks: list[bytes] = []
+    # Streaming state, so peak memory is one buffer and not one chromosome.
+    # chr1 held as a list of 4.1M line-objects costs ~0.4 GB in Python object
+    # overhead alone, then b"".join() copies 250 MB, then encode() allocates
+    # another 250 MB, all three live at once. On a SHARED LOGIN NODE that is
+    # what gets you SIGKILLed with no traceback. Encode and write per buffer
+    # instead, and carry only the 11 counts across the chromosome.
+    buf: list[bytes] = []
+    buf_bp = 0
+    counts = np.zeros(VOCAB_SIZE, dtype=np.int64)
+    fout = None
 
-    def flush() -> None:
-        """Write the chromosome we just finished reading."""
-        nonlocal chunks
-        if chrom is None or chrom not in wanted:
-            chunks = []
+    # Encode in ~8 MB blocks: big enough that the LUT stays vectorised, small
+    # enough that peak stays flat regardless of chromosome length.
+    BUF_BP = 8 << 20
+
+    def drain() -> None:
+        """Encode whatever is buffered and append it to the open file."""
+        nonlocal buf, buf_bp
+        if not buf:
             return
-        tokens = encode(b"".join(chunks))
-        path = out / f"{chrom}.u8"
-        tokens.tofile(path)
+        tokens = encode(b"".join(buf))
+        tokens.tofile(fout)
+        counts[:] += np.bincount(tokens, minlength=VOCAB_SIZE)
+        buf = []
+        buf_bp = 0
 
-        # The stats that prove the artifact works.
-        counts = np.bincount(tokens, minlength=VOCAB_SIZE)
-        n = int(tokens.size)
+    def finish() -> None:
+        """Close the chromosome we just finished and record its stats."""
+        nonlocal fout
+        if fout is None:
+            return
+        drain()
+        fout.close()
+        fout = None
+
+        n = int(counts.sum())
         repeat = int(counts[6:10].sum())
         gc = int(counts[1] + counts[2] + counts[7] + counts[8])
         acgt = n - int(counts[N_TOKEN])
         index[chrom] = {
-            "path": path.name,
+            "path": f"{chrom}.u8",
             "length": n,
             "n_frac": round(float(counts[N_TOKEN]) / n, 6),
             "repeat_frac": round(repeat / n, 6),
@@ -77,18 +98,24 @@ def main() -> None:
         }
         print(f"  {chrom:6s} {n:>12,}  N={index[chrom]['n_frac']:.3f} "
               f"repeat={index[chrom]['repeat_frac']:.3f} "
-              f"GC={index[chrom]['gc_frac']:.3f}")
-        chunks = []
+              f"GC={index[chrom]['gc_frac']:.3f}", flush=True)
 
-    print(f"reading {args.fasta}")
+    print(f"reading {args.fasta}", flush=True)
     with opener(args.fasta, "rb") as fh:
         for line in fh:
             if line.startswith(b">"):
-                flush()
+                finish()
                 chrom = line[1:].split()[0].decode()
-            elif chrom in wanted:
-                chunks.append(line.strip())
-    flush()
+                counts[:] = 0
+                if chrom in wanted:
+                    fout = open(out / f"{chrom}.u8", "wb")
+            elif fout is not None:
+                s = line.strip()
+                buf.append(s)
+                buf_bp += len(s)
+                if buf_bp >= BUF_BP:
+                    drain()
+    finish()
 
     (out / "index.json").write_text(json.dumps(
         {"vocab_size": VOCAB_SIZE, "mask_token": MASK, "pad_token": PAD,
