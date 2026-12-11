@@ -45,7 +45,7 @@ echo "node=$(hostname) job=$SLURM_JOB_ID"
 
 # Fail in ten seconds instead of crawling on CPU for ninety minutes.
 python -c "import torch; assert torch.cuda.is_available(), 'NO GPU'"
-df -h "$HOME" | tail -1          # quota canary
+df -h . | tail -1                # quota canary on the fs we WRITE to, not $HOME
 
 # --steps is deliberately unreachable: --max-hours is what ends the run, so all
 # three configs get exactly the same wall clock and the comparison is fair.
