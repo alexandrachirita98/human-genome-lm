@@ -340,6 +340,21 @@ def main() -> None:
     if args.repeat_weight is not None:
         cfg.genome.conservation.repeat_weight = args.repeat_weight
 
+    # The LR schedule is a cosine over cfg.steps, so an unreachable --steps
+    # paired with --max-hours means the run ends in the flat top of the cosine
+    # and trains at constant peak LR, never annealing. That is correct for a
+    # throughput pilot (equal wall clock for every arm) and wrong for anything
+    # whose loss you intend to read. The pilot did this deliberately; say so out
+    # loud, because the lr column in metrics.jsonl looks fine either way.
+    if cfg.max_hours:
+        reachable = cfg.max_hours * 3600 * 6.0        # ~6 steps/s, generous
+        if cfg.steps > 20 * reachable:
+            print(f"WARNING: --steps {cfg.steps} is unreachable inside "
+                  f"--max-hours {cfg.max_hours}; the cosine will not decay and "
+                  f"this run trains at constant peak LR. Fine for a throughput "
+                  f"pilot, wrong if you plan to compare losses. Pass a --steps "
+                  f"you can actually reach (~{int(reachable)}).", flush=True)
+
     t = Trainer(cfg, Path(args.out))
     if args.resume:
         t.resume(None if args.resume == "auto" else Path(args.resume))
