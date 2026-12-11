@@ -1,14 +1,0 @@
-nohup: ignoring input
-→ https://hgdownload.soe.ucsc.edu/goldenPath/hg38/phyloP470way/hg38.phyloP470way.bw
-** Resuming transfer from byte position 11511784023
-  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
-                                 Dload  Upload   Total   Spent    Left  Speed
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:01 --:--:--     0  0     0    0     0    0     0      0      0 --:--:--  0:00:02 --:--:--     0100   314    0   314    0     0    114      0 --:--:--  0:00:02 --:--:--   114
-→ https://hgdownload.soe.ucsc.edu/goldenPath/hg38/phastCons470way/hg38.phastCons470way.bw
-** Resuming transfer from byte position 5060822729
-  % Total    % Received % Xferd  Average Speed   Time    Time     Time  Current
-                                 Dload  Upload   Total   Spent    Left  Speed
-  0     0    0     0    0     0      0      0 --:--:-- --:--:-- --:--:--     0100   314    0   314    0     0    541      0 --:--:-- --:--:-- --:--:--   542
-Traceback (most recent call last):
-  File "<stdin>", line 2, in <module>
-ModuleNotFoundError: No module named 'pyBigWig'
