@@ -23,9 +23,25 @@ PROBES = [("chr1", 100_000_000), ("chr7", 50_000_000), ("chr17", 40_000_000),
 
 PROBE_BP = 10_000
 
-# A real track is mostly non-zero over 10 kb of mid-arm sequence. Below this,
-# the file is truncated (or the wrong assembly).
-MIN_FRAC_NONZERO = 0.5
+# The non-zero floor is PER TRACK, because the two tracks are not shaped alike
+# and one global constant makes a healthy file fail.
+#
+# phyloP is a continuous log-ratio: nearly every aligned position carries some
+# value, so a mid-arm 10 kb window really is ~99% non-zero.
+#
+# phastCons is a probability that is EXACTLY 0.000 at its 25th, 50th AND 75th
+# percentile: ~91% of the genome scores near zero (stage 3.1 measured this, and
+# it is why the weight formula carries a `+ 0.1`). Mid-arm probes are gene-rich
+# so they run richer than that, but 30-75% non-zero is the healthy range, not a
+# symptom. Demanding >50% here fails a complete file depending on which
+# interval you happen to probe.
+MIN_FRAC_NONZERO = {"phyloP": 0.90, "phastCons": 0.05}
+
+# What truncation actually looks like: a bigWig whose data section is cut off
+# returns flat zeros (or all-NaN), not a distribution. So for the sparse track
+# the real question is "is there graded signal here at all", which a run of
+# identical values answers no matter how sparse the track legitimately is.
+MIN_DISTINCT = 5
 
 # The signed-phyloP probe: one 100 kb window that must contain both a
 # fast-evolving and a conserved position.
@@ -53,14 +69,29 @@ def check(path: str | Path, name: str) -> bool:
                 print(f"  ✗ {chrom} missing from the file entirely")
             ok = False
             continue
-        v = np.nan_to_num(np.asarray(
-            bw.values(chrom, pos, pos + PROBE_BP, numpy=True), dtype=np.float32))
+        raw = np.asarray(
+            bw.values(chrom, pos, pos + PROBE_BP, numpy=True), dtype=np.float32)
+        frac_nan = float(np.isnan(raw).mean())
+        v = np.nan_to_num(raw)
         frac_nonzero = float((v != 0).mean())
+        distinct = int(np.unique(v).size)
         print(f"  {chrom}:{pos:,}  mean {v.mean():+.3f}  "
               f"range [{v.min():+.2f}, {v.max():+.2f}]  "
-              f"nonzero {frac_nonzero:.1%}")
-        if frac_nonzero < MIN_FRAC_NONZERO:
-            print("    ✗ more than half this interval is zero (truncated?)")
+              f"nonzero {frac_nonzero:.1%}  distinct {distinct}")
+
+        floor = MIN_FRAC_NONZERO[name]
+        if frac_nonzero < floor:
+            print(f"    ✗ only {frac_nonzero:.1%} non-zero, {name} should be "
+                  f">={floor:.0%} here (truncated?)")
+            ok = False
+        elif distinct < MIN_DISTINCT:
+            # Sparse is fine, flat is not: a cut-off data section returns one
+            # repeated value, which no real conservation interval does.
+            print(f"    ✗ only {distinct} distinct values in {PROBE_BP:,} bp: "
+                  f"flat, not sparse (truncated?)")
+            ok = False
+        if frac_nan > 0.5:
+            print(f"    ✗ {frac_nan:.1%} of this interval is unscored (NaN)")
             ok = False
     bw.close()
     return ok
