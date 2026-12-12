@@ -277,6 +277,22 @@ class Trainer:
         log.write(json.dumps({"done": True, "step": self.step, **v}) + "\n")
         log.close()
 
+def _load_train_config(path: str | Path) -> TrainConfig:
+    """TrainConfig from JSON, rebuilding the nested dataclasses by hand.
+
+    TrainConfig(**json) leaves cfg.model and cfg.genome as plain dicts, so the
+    first cfg.model.hidden raises AttributeError. json.loads gives no hint of
+    the dataclass types, so each nesting level is reconstructed explicitly.
+    """
+    raw = json.loads(Path(path).read_text())
+    if isinstance(raw.get("model"), dict):
+        raw["model"] = ModelConfig(**raw["model"])
+    if isinstance(raw.get("genome"), dict):
+        g = dict(raw["genome"])
+        if isinstance(g.get("conservation"), dict):
+            g["conservation"] = ConservationConfig(**g["conservation"])
+        raw["genome"] = GenomeConfig(**g)
+    return TrainConfig(**raw)
 
 def main() -> None:
     ap = argparse.ArgumentParser()
@@ -307,8 +323,7 @@ def main() -> None:
                     help="tiny model, 50 steps, chr21/22 only")
     args = ap.parse_args()
 
-    cfg = TrainConfig(**json.loads(Path(args.config).read_text())) \
-        if args.config else TrainConfig()
+    cfg = _load_train_config(args.config) if args.config else TrainConfig()
 
     if args.smoke:
         cfg.steps, cfg.batch_size, cfg.warmup = 50, 4, 5
@@ -328,7 +343,16 @@ def main() -> None:
                     ("stop_at", "stop_at")):
         if getattr(args, k) is not None:
             setattr(cfg, attr, getattr(args, k))
-    if args.window:   cfg.genome.window = args.window
+    if args.window:
+        cfg.genome.window = args.window
+    # The position embedding is a learned table of max_len rows, so a window
+    # wider than it dies at the first forward pass (model.embed bounds-checks
+    # it). Grow the table to match, from cfg.genome.window so a window set in
+    # the config file is covered too, not just --window. max() not assignment:
+    # a smaller window must never shrink the table below a resumed
+    # checkpoint's shape.
+    cfg.model.max_len = max(cfg.model.max_len, cfg.genome.window)
+
     if args.layers:   cfg.model.layers = args.layers
     if args.hidden:
         cfg.model.hidden = args.hidden

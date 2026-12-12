@@ -141,7 +141,20 @@ def phylop_baseline(variants: pd.DataFrame, genome: Genome) -> np.ndarray:
     Run it. A paper that predicted this up front and then measured it is worth
     more than one that was surprised by it at the end.
     """
-    return np.array([
-        float(genome.conservation.phylop(v.chrom, int(v.pos) - 1, int(v.pos))[0])
-        for _, v in variants.iterrows()
-    ])
+    out = np.full(len(variants), np.nan, dtype=np.float64)
+    bw = genome.conservation._handles()["phylop"]
+    # Positional, not label-based: callers pass sliced frames (df[df.split=="test"])
+    # whose index labels are no longer 0..n-1, and out[] is positional.
+    pos_of = np.arange(len(variants))
+    for chrom, grp in variants.groupby("chrom", sort=False):
+        idx = pos_of[variants["chrom"].to_numpy() == chrom]
+        positions = grp["pos"].to_numpy(dtype=np.int64) - 1
+        vals = np.empty(len(positions), dtype=np.float64)
+        for j, p in enumerate(positions):
+            try:
+                v = bw.values(str(chrom), int(p), int(p) + 1, numpy=True)[0]
+                vals[j] = 0.0 if np.isnan(v) else float(v)
+            except RuntimeError:
+                vals[j] = 0.0
+        out[idx] = vals
+    return out

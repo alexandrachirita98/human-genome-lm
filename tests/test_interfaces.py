@@ -29,7 +29,7 @@ def test_variant_row_columns_are_frozen():
     """Downstream code indexes these by name. Renaming one is a breaking change
     that must be a deliberate, visible edit, hence this test."""
     assert set(typing.get_type_hints(I.VariantRow)) == {
-        "chrom", "pos", "ref", "alt", "label", "consequence", "split",
+        "chrom", "pos", "ref", "alt", "label", "consequence", "gene", "split",
         "source", "review_stars"}
 
 

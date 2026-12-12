@@ -81,23 +81,33 @@ class VariantClassifier(nn.Module):
 
 
 def make_pairs(genome: Genome, variants: pd.DataFrame, window: int):
-    """(ref, alt, y) int64 arrays. Drops reference mismatches."""
+    """(ref, alt, y, keep) arrays. Drops reference mismatches.
+
+    keep is a per-input-row bool mask of which variants survived, so callers can
+    line scores back up with the right rows. Without it the caller has to guess
+    (iloc[:len(scores)]), which silently misassigns labels whenever a dropped
+    variant is not at the end of the frame.
+    """
     half = window // 2
-    refs, alts, ys = [], [], []
+    refs, alts, ys, keep = [], [], [], []
     for _, v in variants.iterrows():
         t = genome.fetch(v.chrom, int(v.pos) - 1 - half,
                          int(v.pos) - 1 - half + window).copy()
         if t[half] % 6 != BASE_ID.get(v.ref, -1):
+            keep.append(False)
             continue
         a = t.copy()
         a[half] = BASE_ID[v.alt]
-        refs.append(t); alts.append(a); ys.append(int(v.label))
+        refs.append(t)
+        alts.append(a)
+        ys.append(int(v.label))
+        keep.append(True)
     if not refs:
         raise ValueError("no usable variants: check the genome build matches")
-    return np.stack(refs), np.stack(alts), np.array(ys, dtype=np.float32)
+    return np.stack(refs), np.stack(alts), np.array(ys, dtype=np.float32), np.array(keep, dtype=bool)
 
 
-def train_arm(body: DnaLM, cfg: HeadConfig, train_df, test_df, genome: Genome,
+def train_arm(body: DnaLM, cfg: HeadConfig, train_pairs, test_pairs,
               seed: int, device: str) -> np.ndarray:
     torch.manual_seed(seed)
     np.random.seed(seed)
@@ -112,7 +122,7 @@ def train_arm(body: DnaLM, cfg: HeadConfig, train_df, test_df, genome: Genome,
         groups.append({"params": body_p, "lr": cfg.lr / 10})
     opt = torch.optim.AdamW(groups, weight_decay=0.01)
 
-    Xr, Xa, y = make_pairs(genome, train_df, cfg.window)
+    Xr, Xa, y = train_pairs
     # Class imbalance is severe; weight the positive class rather than resample,
     # so every variant is seen every epoch.
     pos_w = torch.tensor([(len(y) - y.sum()) / max(1.0, y.sum())], device=device)
@@ -136,7 +146,7 @@ def train_arm(body: DnaLM, cfg: HeadConfig, train_df, test_df, genome: Genome,
         print(f"  epoch {ep + 1}/{cfg.epochs} loss {tot / len(perm):.4f}", flush=True)
 
     model.eval()
-    Tr, Ta, _ = make_pairs(genome, test_df, cfg.window)
+    Tr, Ta = test_pairs
     scores = []
     with torch.no_grad():
         for i in range(0, len(Tr), cfg.batch_size):
@@ -172,6 +182,14 @@ def main() -> None:
     gcfg = GenomeConfig(corpus=args.corpus, window=args.window, split="train")
     genome = Genome(gcfg)
 
+    Xr, Xa, y_tr, _ = make_pairs(genome, train_df, cfg.window)
+    Tr, Ta, _, keep_test = make_pairs(genome, test_df, cfg.window)
+    # .iloc: keep_test is positional (it tracks make_pairs's row order), and
+    # a caller-sliced frame need not have a 0..n-1 index.
+    usable_test = test_df.iloc[keep_test].reset_index(drop=True)
+    if (~keep_test).any():
+        print(f"WARNING: {(~keep_test).sum()}/{len(test_df)} test variants skipped on ref mismatch")
+
     all_rows, out = [], Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -184,10 +202,11 @@ def main() -> None:
             if not args.checkpoint:
                 raise SystemExit(f"--arm {args.arm} needs --checkpoint")
             body, _ = DnaLM.load(args.checkpoint, strict=False)
+            if args.window > body.cfg.max_len:
+                raise ValueError(f"--window {args.window} > checkpoint max_len {body.cfg.max_len}")
 
-        scores = train_arm(body, cfg, train_df, test_df, genome, seed, device)
-        usable = test_df.iloc[:len(scores)]
-        rows = evaluate(scores, usable)
+        scores = train_arm(body, cfg, (Xr, Xa, y_tr), (Tr, Ta), seed, device)
+        rows = evaluate(scores, usable_test)
         print(format_table(rows))
         for r in rows:
             all_rows.append({**r, "arm": args.arm, "mode": args.mode, "seed": seed})

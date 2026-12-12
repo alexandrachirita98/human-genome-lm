@@ -68,7 +68,11 @@ class ConservationWeights:
                 tokens: np.ndarray) -> np.ndarray:
         """Per-position loss weight, mean-normalised to 1.0.
 
-        tokens carries the repeat mask (ids >= 6), so no second file is needed.
+        tokens carries the repeat mask (lowercase bases, ids 6-9), so no second
+        file is needed. PAD is 10 and must stay out of that range: windows at a
+        chromosome edge are PAD-filled, and because these weights are
+        mean-normalised, counting PAD as repeat would move the normaliser and so
+        rescale the weights at every real position in the window.
         """
         n = end - start
         if not self.cfg.enabled:
@@ -82,7 +86,7 @@ class ConservationWeights:
             k = np.ones(c.smooth_bp, dtype=np.float32) / c.smooth_bp
             phast = np.convolve(phast, k, mode="same")
 
-        is_repeat = tokens >= 6
+        is_repeat = (tokens >= 6) & (tokens <= 9)
         rep = np.where(is_repeat, c.repeat_weight, 1.0).astype(np.float32)
 
         w = rep * phylop * (phast + c.phastcons_eps)

@@ -56,15 +56,16 @@ class DnaEncoder(Protocol):
 # ─────────────────────────────────────────────────────────────────────────────
 class VariantRow(TypedDict):
     """One row. These column names are frozen: downstream code indexes them."""
-    chrom: str          # "chr17"
-    pos: int            # 1-based, as ClinVar/VCF gives it
-    ref: str            # "A"  single base
-    alt: str            # "G"  single base
-    label: int          # 1 pathogenic, 0 benign
-    consequence: str    # missense|synonymous|splice|intronic|utr|intergenic
-    split: Split        # chromosome-based; see variants.py
-    source: str         # clinvar|traitgym|brca1
-    review_stars: int   # ClinVar review status, >= 1 enforced
+    chrom: str  # "chr17"
+    pos: int  # 1-based, as ClinVar/VCF gives it
+    ref: str  # "A"  single base
+    alt: str  # "G"  single base
+    label: int  # 1 pathogenic, 0 benign
+    consequence: str  # missense|synonymous|splice|intronic|utr|intergenic
+    gene: str  # HGNC symbol or "" for intergenic
+    split: Split  # chromosome-based; see variants.py
+    source: str  # clinvar|traitgym|brca1
+    review_stars: int  # ClinVar review status, >= 1 enforced
 
 
 # ─────────────────────────────────────────────────────────────────────────────

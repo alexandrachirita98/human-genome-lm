@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pandas as pd
 
-REQUIRED = ["chrom", "pos", "ref", "alt", "label", "consequence", "split",
-            "source", "review_stars"]
+REQUIRED = ["chrom", "pos", "ref", "alt", "label", "consequence", "gene",
+            "split", "source", "review_stars"]
 
 
 def load(path="data/variants/clinvar.parquet", split: str | None = None,

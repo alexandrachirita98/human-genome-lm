@@ -158,7 +158,10 @@ def build_conserved_index(corpus="data/corpus", window=1024, stride=4096,
     out = Path(out or root / "conserved_windows.npz")
 
     chrom_out, start_out, score_out = [], [], []
+    train_set = set(TRAIN_CHROMS)
     for chrom, meta in index["chroms"].items():
+        if chrom not in train_set:
+            continue
         n = int(meta["length"])
         starts = np.arange(0, max(0, n - window), stride)
         print(f"  {chrom}: {len(starts):,} bins", flush=True)
