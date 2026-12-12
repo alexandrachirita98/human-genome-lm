@@ -9,6 +9,7 @@ invocations and a comparison nobody trusts. Writes results/experiments.json.
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -37,8 +38,15 @@ def final_val(run: Path) -> dict:
     tput = [r for r in recs if "steps_per_sec" in r]
     t = tput[len(tput) // 2:] or tput
     hours = max((r.get("hours", 0) for r in recs), default=0.0)
+    # val_ppl is exp(val_loss), written by pretrain.py. Recomputed here with the
+    # same fallback so an older metrics.jsonl without the field still scores.
     return {
         "val_loss": vals[-1]["val_loss"] if vals else float("nan"),
+        "val_ppl": (vals[-1].get("val_ppl", math.exp(vals[-1]["val_loss"]))
+                    if vals else float("nan")),
+        # Bits per base: the unit the genomic-LM literature reports, so our
+        # numbers are comparable to published work. Random DNA is 2.0 bits.
+        "bits_per_base": (vals[-1]["val_loss"] / math.log(2)) if vals else float("nan"),
         "vs_random": vals[-1].get("vs_random", float("nan")) if vals else float("nan"),
         "steps": recs[-1].get("step", 0) if recs else 0,
         "hours": hours,
@@ -60,7 +68,7 @@ def main() -> None:
     print(f"{len(variants):,} test variants, "
           f"pos_rate {variants.label.mean():.3f}\n")
 
-    rows = []
+    rows, per_stratum = [], {}
     for run in runs:
         ck = run / "ckpt_last.pt"
         if not ck.exists():
@@ -77,7 +85,12 @@ def main() -> None:
         # confounded by context length. context-4kb trained at 4096, which is
         # the thing being tested; it is still scored here like everyone else.
         scores = zero_shot_llr(model, genome, variants, window=1024)
-        allrow = next(r for r in evaluate(scores, variants) if r["stratum"] == "all")
+        strata = evaluate(scores, variants)
+        allrow = next(r for r in strata if r["stratum"] == "all")
+        # Keep every stratum, not just "all". The research question is where we
+        # beat phyloP, and phyloP's advantage is concentrated in coding: a single
+        # pooled AUPRC averages that away and cannot answer it.
+        per_stratum[name] = strata
 
         row = {"experiment": name, **m,
                "auroc": allrow["auroc"], "auprc": allrow["auprc"],
@@ -91,12 +104,14 @@ def main() -> None:
 
     # The baseline that beats 40B models, computed once, on the same variants.
     print("\n-- phyloP baseline (the one we expect to lose to)")
-    pb = next(r for r in evaluate(phylop_baseline(variants, genome), variants)
-              if r["stratum"] == "all")
+    pb_strata = evaluate(phylop_baseline(variants, genome), variants)
+    per_stratum["phyloP (baseline)"] = pb_strata
+    pb = next(r for r in pb_strata if r["stratum"] == "all")
     rows.append({"experiment": "phyloP (baseline)", "auroc": pb["auroc"],
                  "auprc": pb["auprc"], "auprc_lo": pb["auprc_lo"],
                  "auprc_hi": pb["auprc_hi"], "pos_rate": pb["pos_rate"],
-                 "n": pb["n"], "val_loss": float("nan")})
+                 "n": pb["n"], "val_loss": float("nan"),
+                 "val_ppl": float("nan")})
     print(f"   AUPRC {pb['auprc']:.3f}   AUROC {pb['auroc']:.3f}")
 
     # pos_rate must be identical down the column. It is invisible in the AUPRC
@@ -111,13 +126,23 @@ def main() -> None:
 
     Path("results").mkdir(exist_ok=True)
     Path("results/experiments.json").write_text(json.dumps(rows, indent=2))
+    Path("results/experiments_by_stratum.json").write_text(
+        json.dumps(per_stratum, indent=2))
 
     df = pd.DataFrame(rows)
-    cols = ["experiment", "hours", "passes", "val_loss", "auroc", "auprc",
-            "auprc_lo", "auprc_hi", "pos_rate"]
+    cols = ["experiment", "hours", "passes", "val_loss", "val_ppl",
+            "bits_per_base", "vs_random", "auroc", "auprc",
+            "auprc_lo", "auprc_hi", "pos_rate", "n", "n_pos"]
     print("\n" + df.reindex(columns=cols).to_string(index=False,
                                                     float_format="%.3f"))
-    print("\nwrote results/experiments.json")
+    # Per-stratum table: where the arms actually differ from phyloP.
+    print("\n== AUPRC by consequence ==")
+    sdf = pd.DataFrame([
+        {"experiment": k, **{r["stratum"]: r["auprc"] for r in v}}
+        for k, v in per_stratum.items()])
+    print(sdf.to_string(index=False, float_format="%.3f"))
+
+    print("\nwrote results/experiments.json and results/experiments_by_stratum.json")
 
 
 if __name__ == "__main__":
