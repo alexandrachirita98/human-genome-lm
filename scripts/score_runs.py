@@ -69,6 +69,11 @@ def main() -> None:
           f"pos_rate {variants.label.mean():.3f}\n")
 
     rows, per_stratum = [], {}
+    # Rows every model could actually score. zero_shot_llr NaNs a variant whose
+    # ref allele disagrees with the corpus, and evaluate() drops it; phylop_baseline
+    # has no such check and would otherwise score one row more, leaving the
+    # pos_rate column unequal over a variant no model ever saw.
+    usable = None
     for run in runs:
         ck = run / "ckpt_last.pt"
         if not ck.exists():
@@ -85,6 +90,14 @@ def main() -> None:
         # confounded by context length. context-4kb trained at 4096, which is
         # the thing being tested; it is still scored here like everyone else.
         scores = zero_shot_llr(model, genome, variants, window=1024)
+        ok = ~np.isnan(scores)
+        if usable is None:
+            usable = ok
+        elif not np.array_equal(ok, usable):
+            # The mismatch set is a property of genome-vs-variants, both hoisted
+            # above, so it cannot legitimately vary by checkpoint.
+            raise SystemExit(f"FATAL: {name} skipped a different variant set "
+                             f"than earlier arms; the rows are not comparable")
         strata = evaluate(scores, variants)
         allrow = next(r for r in strata if r["stratum"] == "all")
         # Keep every stratum, not just "all". The research question is where we
@@ -96,6 +109,7 @@ def main() -> None:
                "auroc": allrow["auroc"], "auprc": allrow["auprc"],
                "auprc_lo": allrow["auprc_lo"], "auprc_hi": allrow["auprc_hi"],
                "pos_rate": allrow["pos_rate"], "n": allrow["n"],
+               "n_pos": allrow["n_pos"],
                "passes": m["letters_seen"] / GENOME_BP}
         rows.append(row)
         print(f"   val {row['val_loss']:.4f}   AUPRC {row['auprc']:.3f} "
@@ -104,13 +118,16 @@ def main() -> None:
 
     # The baseline that beats 40B models, computed once, on the same variants.
     print("\n-- phyloP baseline (the one we expect to lose to)")
-    pb_strata = evaluate(phylop_baseline(variants, genome), variants)
+    pb_scores = phylop_baseline(variants, genome)
+    if usable is not None:
+        pb_scores = np.where(usable, pb_scores, np.nan)   # same rows as the models
+    pb_strata = evaluate(pb_scores, variants)
     per_stratum["phyloP (baseline)"] = pb_strata
     pb = next(r for r in pb_strata if r["stratum"] == "all")
     rows.append({"experiment": "phyloP (baseline)", "auroc": pb["auroc"],
                  "auprc": pb["auprc"], "auprc_lo": pb["auprc_lo"],
                  "auprc_hi": pb["auprc_hi"], "pos_rate": pb["pos_rate"],
-                 "n": pb["n"], "val_loss": float("nan"),
+                 "n": pb["n"], "n_pos": pb["n_pos"], "val_loss": float("nan"),
                  "val_ppl": float("nan")})
     print(f"   AUPRC {pb['auprc']:.3f}   AUROC {pb['auroc']:.3f}")
 
