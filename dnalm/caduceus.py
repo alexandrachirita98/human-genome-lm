@@ -70,26 +70,29 @@ class CaduceusEncoder(nn.Module):
         model = AutoModelForMaskedLM.from_pretrained(model_id, trust_remote_code=trust_remote_code)
         return cls(model, tok)
 
-    def _map_inputs(self, tokens: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        hf_ids = self.in_lut[tokens]
-        attn_mask = (tokens != PAD_TOKEN).long()
-        return hf_ids, attn_mask
+    def _map_inputs(self, tokens: torch.Tensor) -> torch.Tensor:
+        """Genome ids -> Caduceus ids. No attention mask: Caduceus is a Mamba
+        model, and its forward() rejects `attention_mask` with a TypeError
+        (seen on the real checkpoint; the stub in tests accepted it). PAD goes
+        in as Caduceus's own pad id. Unlike DnaLM, a bidirectional SSM cannot
+        mask it out, so PAD near a chromosome end does reach real positions."""
+        return self.in_lut[tokens]
 
     # ── DnaEncoder protocol ──────────────────────────────────────────────────
     def embed(self, tokens: torch.Tensor) -> torch.Tensor:
         """(B, L) -> (B, L, d_model) final hidden states without LM head."""
-        hf_ids, attn_mask = self._map_inputs(tokens)
+        hf_ids = self._map_inputs(tokens)
         backbone = getattr(self.hf_model, "caduceus", None) or getattr(self.hf_model, "backbone", None)
         if backbone is not None:
-            out = backbone(input_ids=hf_ids, attention_mask=attn_mask)
+            out = backbone(input_ids=hf_ids)
             return out.last_hidden_state if hasattr(out, "last_hidden_state") else out[0]
-        out = self.hf_model(input_ids=hf_ids, attention_mask=attn_mask, output_hidden_states=True)
+        out = self.hf_model(input_ids=hf_ids, output_hidden_states=True)
         return out.hidden_states[-1]
 
     def logits(self, tokens: torch.Tensor) -> torch.Tensor:
         """(B, L) -> (B, L, 4) logits ordered as [A, C, G, T]."""
-        hf_ids, attn_mask = self._map_inputs(tokens)
-        out = self.hf_model(input_ids=hf_ids, attention_mask=attn_mask)
+        hf_ids = self._map_inputs(tokens)
+        out = self.hf_model(input_ids=hf_ids)
         full_logits = out.logits if hasattr(out, "logits") else out[0]
         return full_logits.index_select(dim=-1, index=self.base_ids)
 

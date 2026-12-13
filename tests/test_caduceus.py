@@ -55,7 +55,10 @@ class _DummyBackbone(nn.Module):
         self.layers = nn.ModuleList([nn.Linear(d_model, d_model) for _ in range(n_layers)])
         self.norm_f = nn.LayerNorm(d_model)
 
-    def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor | None = None):
+    # Same signature as the real Caduceus backbone: no attention_mask. A stub
+    # that accepted one let the wrapper pass it, and the real model raised
+    # TypeError on the first forward.
+    def forward(self, input_ids: torch.Tensor):
         h = self.emb(input_ids)
         for layer in self.layers:
             h = F.gelu(layer(h))
@@ -75,10 +78,9 @@ class _DummyCaduceusForMaskedLM(nn.Module):
     def forward(
         self,
         input_ids: torch.Tensor,
-        attention_mask: torch.Tensor | None = None,
         output_hidden_states: bool = False,
     ):
-        out = self._backbone_mod(input_ids=input_ids, attention_mask=attention_mask)
+        out = self._backbone_mod(input_ids=input_ids)
         h = out.last_hidden_state
         logits = self.lm_head(h)
         if output_hidden_states:
@@ -117,8 +119,8 @@ def test_logits_channel_order_matches_acgt(stub_encoder: CaduceusEncoder):
     """Verify output channel 0..3 corresponds to A, C, G, T rather than raw HF ID order."""
     x = torch.tensor([[0, 1, 2, 3]])
     with torch.no_grad():
-        hf_ids, attn_mask = stub_encoder._map_inputs(x)
-        raw_logits = stub_encoder.hf_model(input_ids=hf_ids, attention_mask=attn_mask).logits
+        hf_ids = stub_encoder._map_inputs(x)
+        raw_logits = stub_encoder.hf_model(input_ids=hf_ids).logits
         projected = stub_encoder.logits(x)
 
     # Dummy vocab put A=10, C=9, G=8, T=7
