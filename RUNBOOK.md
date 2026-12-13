@@ -153,6 +153,54 @@ window 1024, batch 32, 32.5M parameters, on an A100-PCIE-40GB.
 | Check whether a run paused or completed | `cat runs/<name>/run.json` (`status`, `step`, `train_hours`, `final_checkpoint`) |
 | Watch a cluster job | `squeue -u $USER`, then `tail -f logs/dnalm-exp-<jobid>.out` |
 
+### Workstation checkpoint backup and restore
+
+Shared cluster storage holds the fast recovery point. The workstation keeps a
+verified copy on its project disk so that a shared-storage outage does not
+lose the run (`docs/adr/0001-training-recovery.md`). The workstation pulls the
+copy, so an offline workstation never leaves a half-written file on either
+side. Set the source and destination once, using your own ssh config alias
+and paths:
+
+```bash
+export DNALM_BACKUP_RUN='<cluster-alias>:<repo-on-cluster>/runs/main'   # or a local path
+export DNALM_BACKUP_DEST="$HOME/<project-disk>/backups/main"
+```
+
+| Task | Command |
+| --- | --- |
+| Copy if due (two hours of training since the last copy, or the schedule completed) | `./run.sh backup push` |
+| Copy after a clean pause | `./run.sh backup push --force` |
+| Show the recovery point and kept copies | `./run.sh backup status` |
+| Restore into a clean run directory | `./run.sh backup restore --out runs/main-restored --corpus data/corpus` |
+| Continue training from the restored copy | `./run.sh pretrain --config runs/main-restored/config.json --out runs/main-restored --resume` |
+
+Run `push` from cron every two hours of wall clock while the main run trains,
+for example `0 */2 * * * cd <repo> && .venv/bin/python -m dnalm.backup push`.
+The due check reads the checkpoint's cumulative training time, so gaps between
+allocations do not trigger copies. An unchanged checkpoint is skipped after a
+remote `sha256sum`, without transferring it.
+
+How a copy is published:
+
+1. The checkpoint downloads into a `.staging-*` directory under the destination.
+2. Its sha256 must match the source both before and after the transfer. A
+   mismatch means the transfer broke or `pretrain` replaced `ckpt_last.pt`
+   during the copy. The checkpoint must also load.
+3. The copy is renamed to `step_<step>/` with `manifest.json`, which holds
+   the training config and the sha256 of the corpus `index.json`, and
+   `config.json`.
+4. `recovery_point.json` is rewritten atomically with the step, the training
+   hours and the UTC copy time. Only then is the oldest copy deleted, so two
+   verified copies remain.
+
+A failed, interrupted or unreachable transfer exits non-zero and prints the
+unchanged recovery point. The next `push` removes its staging directory.
+`restore` refuses a non-empty `--out`, a copy whose sha256 no longer matches,
+and a `--corpus` whose `index.json` differs from the recorded one. It clears
+`stop_at`, which is specific to one invocation, and keeps the target steps
+and LR schedule.
+
 ## Verified UPB runs
 
 | Slurm job | Stage | Partition | Elapsed |

@@ -112,3 +112,142 @@ def test_make_pairs_differs_in_exactly_one_position():
     diff = np.flatnonzero(ref[0] != altx[0])
     assert diff.tolist() == [64], diff
     assert altx[0, 64] == "ACGT".index(alt)
+
+
+# ── resume by completed seed (ADR 0001) ─────────────────────────────────────
+# A seed is the recovery unit: its head and its metric rows are published
+# together, and a retry reuses it only when everything that shaped it matches.
+
+import functools
+import json as _json
+
+import dnalm.finetune as ft
+
+WIN = 64
+
+
+@pytest.fixture
+def fx(tmp_path: Path, monkeypatch) -> dict:
+    """A tiny corpus (one train, val and test chromosome), a ClinVar-shaped
+    table whose ref alleles match it, and a small DnaLM checkpoint. Bootstrap
+    CIs are cut to 20 resamples: at 1000 they are 90% of the runtime here."""
+    monkeypatch.setattr(ft, "evaluate", functools.partial(ft.evaluate, n_boot=20))
+    rng = np.random.default_rng(0)
+    corpus = tmp_path / "corpus"
+    corpus.mkdir()
+    chroms, seqs = {}, {}
+    for c in ("chr1", "chr21", "chr22"):
+        seq = rng.integers(0, 4, 4000, dtype=np.uint8)
+        seq.tofile(corpus / f"{c}.u8")
+        chroms[c] = {"path": f"{c}.u8", "length": len(seq)}
+        seqs[c] = seq
+    (corpus / "index.json").write_text(_json.dumps({"chroms": chroms}))
+
+    rows = []
+    for c, split, n in (("chr1", "train", 60), ("chr21", "val", 40), ("chr22", "test", 40)):
+        for i, pos0 in enumerate(rng.choice(np.arange(100, 3900), n, replace=False)):
+            ref = int(seqs[c][pos0])
+            rows.append({"chrom": c, "pos": int(pos0) + 1, "ref": "ACGT"[ref],
+                         "alt": "ACGT"[(ref + 1) % 4], "label": i % 2,
+                         "consequence": "missense", "gene": f"{c}G{i}",
+                         "split": split, "source": "clinvar", "review_stars": 2})
+    variants = tmp_path / "variants.parquet"
+    pd.DataFrame(rows).to_parquet(variants)
+
+    ckpt = tmp_path / "enc.pt"
+    torch.manual_seed(0)
+    DnaLM(TINY).save(ckpt)
+    return {"corpus": corpus, "variants": variants, "ckpt": ckpt,
+            "out": tmp_path / "out", "cache": tmp_path / "cache",
+            "seeds": tmp_path / "seeds"}
+
+
+def _argv(fx: dict, *extra: str) -> list[str]:
+    return ["--arm", "dnalm", "--checkpoint", str(fx["ckpt"]),
+            "--variants", str(fx["variants"]), "--corpus", str(fx["corpus"]),
+            "--cache-dir", str(fx["cache"]), "--out", str(fx["out"]),
+            "--seed-store", str(fx["seeds"]),
+            "--window", str(WIN), "--epochs", "1", "--batch-size", "16",
+            "--seeds", "1,2,3", *extra]
+
+
+def _count_training(monkeypatch) -> list[int]:
+    trained: list[int] = []
+    real = ft.train_arm
+
+    def spy(body, cfg, train_pairs, val_pairs, seed, *a, **k):
+        trained.append(seed)
+        return real(body, cfg, train_pairs, val_pairs, seed, *a, **k)
+
+    monkeypatch.setattr(ft, "train_arm", spy)
+    return trained
+
+
+def _result_rows(fx: dict) -> list[dict]:
+    (p,) = fx["out"].glob("*.json")
+    return _json.loads(p.read_text())
+
+
+def test_retry_reuses_completed_seed_and_reruns_the_interrupted_one(fx, monkeypatch):
+    """Interrupt seed 2 after its head is trained but before its metrics exist.
+    The retry must keep seed 1 exactly, rerun seed 2 and finish seed 3."""
+    trained = _count_training(monkeypatch)
+    real_eval = ft.evaluate
+
+    def eval_then_die(scores, df, *a, **k):
+        if trained[-1] == 2:
+            raise KeyboardInterrupt("walltime")
+        return real_eval(scores, df, *a, **k)
+
+    monkeypatch.setattr(ft, "evaluate", eval_then_die)
+    with pytest.raises(KeyboardInterrupt):
+        ft.main(_argv(fx))
+    assert trained == [1, 2]
+    assert not list(fx["out"].glob("*.json")), "no aggregate before all seeds finish"
+    seed1 = next(fx["seeds"].glob("*/seed1"))
+    seed1_rows = (seed1 / "rows.json").read_text()
+
+    monkeypatch.setattr(ft, "evaluate", real_eval)
+    trained.clear()
+    ft.main(_argv(fx))
+    assert trained == [2, 3], "seed 1 was complete and must not be retrained"
+    assert (seed1 / "rows.json").read_text() == seed1_rows
+
+    rows = _result_rows(fx)
+    per_seed = sorted((r["seed"], r["benchmark"]) for r in rows if r["stratum"] == "all")
+    assert per_seed == [(1, "clinvar_test"), (2, "clinvar_test"), (3, "clinvar_test")]
+    for field in ("arm", "checkpoint", "data_version", "split_col", "seed", "train_settings"):
+        assert field in rows[0], field
+
+
+def test_completed_seed_keeps_a_loadable_head(fx):
+    """A completed seed is usable work, not just a number: its head reloads
+    into a classifier."""
+    ft.main(_argv(fx, "--seeds", "1"))
+    (seed_dir,) = fx["seeds"].glob("*/seed1")
+    head = torch.load(seed_dir / "head.pt", weights_only=True)
+    m = VariantClassifier(DnaLM(TINY), HeadConfig(mode="frozen", window=WIN))
+    missing, unexpected = m.load_state_dict(head, strict=False)
+    assert not unexpected and all(k.startswith("body.") for k in missing)
+    assert _json.loads((seed_dir / "rows.json").read_text())
+
+
+@pytest.mark.parametrize("change", ["epochs", "split", "checkpoint"])
+def test_changed_run_does_not_reuse_previous_seeds(fx, monkeypatch, change):
+    trained = _count_training(monkeypatch)
+    ft.main(_argv(fx, "--seeds", "1"))
+    assert trained == [1]
+
+    extra: tuple[str, ...] = ("--seeds", "1")
+    if change == "epochs":
+        extra += ("--epochs", "2")
+    elif change == "split":
+        extra += ("--split-col", "gene_split")
+    else:
+        # Same path, new weights: what a resumed pretraining run does to
+        # ckpt_last.pt. The path alone must not identify the encoder.
+        torch.manual_seed(1)
+        DnaLM(TINY).save(fx["ckpt"])
+    trained.clear()
+    ft.main(_argv(fx, *extra))
+    assert trained == [1], f"changed {change} but reused the old seed"
