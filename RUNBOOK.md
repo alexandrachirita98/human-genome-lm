@@ -170,8 +170,8 @@ export DNALM_BACKUP_DEST="$HOME/<project-disk>/backups/main"
 
 | Task | Command |
 | --- | --- |
-| Copy if due (two hours of training since the last copy, or the schedule completed) | `./run.sh backup push` |
-| Copy after a clean pause | `./run.sh backup push --force` |
+| Copy if due (two hours of training since the last copy, or a checkpoint saved at a clean pause or completion) | `./run.sh backup push` |
+| Copy now even if not due | `./run.sh backup push --force` |
 | Show the recovery point and kept copies | `./run.sh backup status` |
 | Restore into a clean run directory | `./run.sh backup restore --out runs/main-restored --corpus data/corpus` |
 | Continue training from the restored copy | `./run.sh pretrain --config runs/main-restored/config.json --out runs/main-restored --resume` |
