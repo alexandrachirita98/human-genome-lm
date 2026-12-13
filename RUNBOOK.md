@@ -278,4 +278,5 @@ reports every failing gate in one pass.
 | Disk full mid-run | Quota on the filesystem being written | Read the `df -h .` line in the job log; clean old `runs/` |
 | Out of VRAM or RAM on a small local GPU | Batch or window too large | Lower `--batch-size` or `--window`, or use the cluster |
 | Conservation gate skipped | No `data/raw/phyloP.bw` | `bash scripts/download_conservation.sh` |
+| Gate 6 fails with `no data/raw/phyloP.bw` | The weighted loss cannot be gated without the bigWig | Download it, or set `GATE_ALLOW_NO_CONSERVATION=1` to gate only the uniform-loss arm (a laptop without the 15 GiB of tracks) |
 | Gate 7 skipped | No `data/variants/clinvar.parquet` | `./run.sh variants` |
