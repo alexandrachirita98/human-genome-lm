@@ -1,0 +1,37 @@
+\section{Evaluation}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Evaluation metrics}
+    \begin{columns}[T]
+        \column{.48\textwidth}
+        \textbf{Does the model learn DNA?} \muted{(pre-training, chr21)}
+        \small
+        \begin{itemize}
+            \item \textbf{Validation loss}: masked-letter cross-entropy, in nats.
+                  Random guessing over A/C/G/T gives $\ln 4 = 1.386$.
+            \item \textbf{Perplexity} $= e^{\text{loss}}$: on average, how many letters the model
+                  hesitates between (random = 4).
+            \item \textbf{Bits per base} $=$ loss$/\ln 2$ (random = 2).
+        \end{itemize}
+
+        \vspace{1ex}
+        \textbf{Does it find disease variants?} \muted{(ClinVar, chr22)}
+        \begin{itemize}
+            \item \textbf{AUROC}: probability a pathogenic variant scores above a benign one.
+                  Random = 0.5.
+            \item \textbf{AUPRC}: precision--recall area. Our \textbf{main metric},
+                  because only 10.4\% of variants are pathogenic. Random = 0.104.
+        \end{itemize}
+
+        \column{.48\textwidth}
+        \textbf{How we report them}
+        \small
+        \begin{itemize}
+            \item \textbf{Bootstrap 95\% confidence intervals} on AUROC and AUPRC.
+            \item \textbf{Per-consequence strata} (missense, splice, nonsense, intronic, other):
+                  catches a model that only learned one easy pattern, e.g.\ the GT/AG splice signal.
+            \item \textbf{Always next to the baselines}: random and phyloP.
+            \item Each arm uses about 2.5 A100 GPU-hours and processes 32,768 letters per step.
+        \end{itemize}
+    \end{columns}
+\end{frame}

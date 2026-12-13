@@ -1,0 +1,74 @@
+\section{Introduction}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Problem statement}
+    \begin{columns}[T]
+        \column{.55\textwidth}
+        \textbf{The task.} Given a single-letter DNA change (a \emph{variant}),
+        predict whether it causes disease (\emph{pathogenic}) or not (\emph{benign}).
+
+        \vspace{1ex}
+        \begin{itemize}
+            \item Most variants found in patients have no verdict yet
+                  (``uncertain significance'').
+            \item DNA language models score a variant \emph{zero-shot}:
+                  how surprised is the model by the new letter?
+            \item State-of-the-art DNA models are huge: Evo~2 has 40B parameters
+                  and was trained on thousands of GPUs.
+        \end{itemize}
+
+        \column{.42\textwidth}
+        \begin{beamercolorbox}[wd=\linewidth,sep=1.2ex]{block body}
+            \small
+            \textbf{Our goal}\\[0.5ex]
+            A model that is as good as possible while using \emph{reduced resources}:
+            \begin{itemize}
+                \item 32.5M parameters
+                \item one A100 (40\,GB)
+                \item a budget of 24 GPU-hours in total
+            \end{itemize}
+            \vspace{0.5ex}
+            \textbf{Track 1 corpus}\\[0.5ex]
+            The first milestone estimated 1.5--3M non-overlapping 1--2\,kb windows from hg38.
+
+            \vspace{0.5ex}
+            \textbf{Research question}\\[0.5ex]
+            At a fixed small compute budget, which pre-training choices actually
+            help variant scoring?
+        \end{beamercolorbox}
+    \end{columns}
+
+    \takeaway{The contribution is a \textbf{controlled comparison of pre-training recipes at a fixed small budget},
+    not a state-of-the-art claim.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Related work and public checkpoints}
+    \scriptsize
+    \renewcommand{\arraystretch}{1.35}
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.18\textwidth}>{\raggedright\arraybackslash}p{0.1\textwidth}>{\raggedright\arraybackslash}p{0.31\textwidth}>{\raggedright\arraybackslash}p{0.29\textwidth}@{}}
+        \toprule
+        \textbf{Paper} & \textbf{Reference} & \textbf{Idea} & \textbf{What we take from it} \\
+        \midrule
+        \textbf{Evo 2}
+            & Nature 2026 & 7B and 40B models with up to 1M bases of context
+            & zero-shot likelihood-ratio scoring \\
+        \textbf{AlphaGenome}
+            & Nature 2026 & supervised predictions for thousands of genomic tracks from 1 Mb of DNA
+            & reference for supervised variant-effect prediction \\
+        \textbf{TraitGym}
+            & bioRxiv 2025 & benchmark for non-coding causal variants with matched controls
+            & external benchmark for future evaluation \\
+        \textbf{GPN-Star}
+            & bioRxiv 2025 & phylogeny-aware model trained on whole-genome alignments
+            & motivated our conservation and repeat-weighting experiments \\
+        \textbf{Caduceus}
+            & ICML 2024 & bidirectional masked DNA model trained on hg38
+            & public checkpoint and motivation for reverse-complement augmentation \\
+        \midrule
+        \textbf{Nucleotide Transformer v2}
+            & Public 50M & masked DNA model trained across 850 genomes
+            & additional public checkpoint in the current evaluation \\
+        \bottomrule
+    \end{tabular}
+\end{frame}

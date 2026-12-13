@@ -1,0 +1,64 @@
+\ProvidesPackage{main}
+
+% Based on the ACS master's presentation template:
+% https://github.com/cs-pub-ro/templates/tree/master/presentations/iosifache
+% Changes: 16:9, no minted (needs shell-escape), project cover, pgfplots, colours.
+
+% Packages
+\usepackage[export]{adjustbox}
+\usepackage[english]{babel}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{tikz}
+\usepackage{pgfplots}
+\usepackage{array}
+\usepackage{multirow}
+\pgfplotsset{compat=1.18}
+
+% TikZ configuration
+\usetikzlibrary{calc,positioning,arrows.meta,fit,backgrounds}
+
+% Colours (UPB logo blue / red, neutral grey)
+\definecolor{upbblue}{HTML}{1F4E9C}
+\definecolor{upbred}{HTML}{C8102E}
+\definecolor{upbgrey}{HTML}{6B6B6B}
+\definecolor{lightblue}{HTML}{E6EEF9}
+\definecolor{lightgrey}{HTML}{F1F1F1}
+
+% Beamer configuration
+\mode<presentation>{
+    \usetheme{default}
+    \usecolortheme{seagull}
+    \usefonttheme{default}
+    \setbeamertemplate{caption}[numbered]
+    \setbeamertemplate{navigation symbols}{}
+    \setbeamertemplate{itemize items}{\color{upbblue}$\bullet$}
+    \setbeamertemplate{itemize subitem}{\color{upbgrey}--}
+}
+\setbeamertemplate{frametitle}{\nointerlineskip
+    \begin{beamercolorbox}[wd=\paperwidth,ht=2.75ex,dp=1.375ex]{frametitle}
+        \hspace*{2ex} \small \bfseries \insertframetitle \hfill
+        {\tiny\color{upbgrey}\insertsectionhead}\hspace*{2ex}%
+    \end{beamercolorbox}\par\vskip-1pt\hrulefill}
+\setbeamerfont{frametitle}{size=\normalsize}
+\setbeamerfont{footnote}{size=\tiny}
+
+% Slide numbers, bottom right, from the second slide on
+\newcommand{\startnumbering}{
+    \setbeamertemplate{footline}{%
+        \hfill{\tiny\color{upbgrey}\insertframenumber\,/\,\inserttotalframenumber}\hspace*{2ex}\vspace*{1.5ex}}
+}
+
+% Small helpers
+\newcommand{\muted}[1]{{\scriptsize\color{upbgrey}#1}}
+\newcommand{\takeaway}[1]{%
+    \vfill
+    \begin{beamercolorbox}[wd=\textwidth,sep=1ex]{block body}
+        \small #1
+    \end{beamercolorbox}}
+\setbeamercolor{block body}{bg=lightblue,fg=black}
+
+% Captions
+\captionsetup[table]{name=Table}
