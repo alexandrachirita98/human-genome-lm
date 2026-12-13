@@ -8,20 +8,22 @@ side that may be offline, and a pull that never happens leaves nothing half
 written on either side.
 
 Run (on the workstation, e.g. from cron every 2 h of wall clock):
-  python -m dnalm.backup push    --run '<cluster-alias>:<repo>/runs/main' --dest "$DNALM_BACKUP_DIR/main"
+  python -m dnalm.backup push    --run '<cluster-alias>:<repo>/runs/main' --dest "$DNALM_BACKUP_DEST"
+  (or set DNALM_BACKUP_RUN and DNALM_BACKUP_DEST and omit --run and --dest)
   python -m dnalm.backup push    ... --force       # copy now, whatever is due
-  python -m dnalm.backup status  --dest "$DNALM_BACKUP_DIR/main"
-  python -m dnalm.backup restore --dest "$DNALM_BACKUP_DIR/main" --out runs/main-restored --corpus data/corpus
+  python -m dnalm.backup status  --dest "$DNALM_BACKUP_DEST"
+  python -m dnalm.backup restore --dest "$DNALM_BACKUP_DEST" --out runs/main-restored --corpus data/corpus
 
 Workstation layout under --dest:
-  step_00012345/{ckpt_last.pt, manifest.json, config.json}   two newest kept
+  step_00012345/{ckpt_last.pt, metrics.jsonl, manifest.json, config.json}
+                           two newest kept; metrics.jsonl is the learning
+                           curve up to the copy, so a restored run keeps it
   recovery_point.json      the last successful copy: step, time, sha256
   .staging-*/              an in-flight transfer; never read, swept next push
 """
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import posixpath
@@ -35,7 +37,11 @@ from pathlib import Path
 
 import torch
 
+from .files import sha256 as _sha256, write_atomic
+from .pretrain import ALLOCATION_FIELDS, COMPLETE, PAUSED, RUNNING, corpus_fingerprint
+
 CKPT = "ckpt_last.pt"
+METRICS = "metrics.jsonl"
 POINT = "recovery_point.json"
 KEEP = 2
 
@@ -129,6 +135,10 @@ class PushResult:
     point: RecoveryPoint | None
 
 
+def copy_name(step: int) -> str:
+    return f"step_{step:08d}"
+
+
 def recovery_point(dest: Path) -> RecoveryPoint | None:
     p = Path(dest) / POINT
     return RecoveryPoint(**json.loads(p.read_text())) if p.exists() else None
@@ -178,7 +188,7 @@ def push(transport, run: str, dest: Path, *, every_hours: float = 2.0,
         try:
             ck = torch.load(staging / CKPT, map_location="cpu", weights_only=False)
             step, elapsed, train_cfg = ck["step"], ck.get("elapsed", 0.0), ck["train_cfg"]
-            status = ck.get("status", "running")
+            status = ck.get("status", RUNNING)
         except Exception as e:                # noqa: BLE001  any unreadable copy
             raise TransferError(f"copied checkpoint does not load: {e}") from e
 
@@ -189,7 +199,7 @@ def push(transport, run: str, dest: Path, *, every_hours: float = 2.0,
         # pause). The status is read from the checkpoint itself, the same
         # value pretrain writes to run.json at that save, so it always
         # describes the file being copied, never a later job's "running".
-        done = (status in ("paused", "complete")
+        done = (status in (PAUSED, COMPLETE)
                 or step >= train_cfg.get("steps", float("inf")))
         if last and not (force or done or
                          elapsed - last.elapsed_hours * 3600 >= every_hours * 3600):
@@ -207,18 +217,21 @@ def push(transport, run: str, dest: Path, *, every_hours: float = 2.0,
         point = RecoveryPoint(
             step=step, elapsed_hours=elapsed / 3600,
             copied_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            copy=f"step_{step:08d}", sha256=src_sha)
+            copy=copy_name(step), sha256=src_sha)
+        metrics_sha = _fetch_metrics(transport, posixpath.join(run, METRICS),
+                                     staging / METRICS)
         (staging / "manifest.json").write_text(json.dumps({
             "point": asdict(point), "train_cfg": train_cfg,
             "corpus": train_cfg.get("genome", {}).get("corpus"),
-            "corpus_index_sha256": index_sha}, indent=2, default=str))
+            "corpus_index_sha256": index_sha,
+            "metrics_sha256": metrics_sha}, indent=2, default=str))
         (staging / "config.json").write_text(json.dumps(train_cfg, indent=2,
                                                         default=str))
         final = dest / point.copy
         if final.exists():                    # same step re-copied after a
             shutil.rmtree(final)              # newer one was lost: replace it
         os.rename(staging, final)
-        _write_atomic(dest / POINT, json.dumps(asdict(point), indent=2))
+        write_atomic(dest / POINT, json.dumps(asdict(point), indent=2))
         for old in copies(dest)[KEEP:]:       # rotate only after publishing
             shutil.rmtree(dest / old.copy, ignore_errors=True)
         return PushResult(True, "published", point)
@@ -230,11 +243,15 @@ def restore(dest: Path, out: Path, *, corpus: Path | None = None,
             step: int | None = None) -> Path:
     """Seed a clean run directory from a verified copy.
 
-    Writes `out/ckpt_last.pt` and `out/config.json`; continue with the normal
-    training command, `./run.sh pretrain --config OUT/config.json --out OUT
-    --resume`. Refuses before writing anything if `out` already holds files,
-    if the copy no longer matches its recorded hash, or if `corpus` is not
-    the data the run was trained on.
+    Writes `out/ckpt_last.pt`, `out/config.json` and, when the copy has one,
+    `out/metrics.jsonl`; continue with the normal training command,
+    `./run.sh pretrain --config OUT/config.json --out OUT --resume`, which
+    truncates the learning curve to the restored step. The config keeps the
+    run's settings but not the copied job's allocation settings (walltime net,
+    stop step, checkpoint cadence): the resuming job sets its own. Refuses
+    before writing anything if `out` already holds files, if a copied file no
+    longer matches its recorded hash, or if `corpus` is not the data the run
+    was trained on.
     """
     dest, out = Path(dest), Path(out)
     if out.exists() and any(out.iterdir()):
@@ -245,18 +262,21 @@ def restore(dest: Path, out: Path, *, corpus: Path | None = None,
         if rp is None:
             raise RestoreError(f"no recovery point in {dest}")
         step = rp.step
-    copy = dest / f"step_{step:08d}"
+    copy = dest / copy_name(step)
     if not (copy / "manifest.json").exists():
         raise RestoreError(f"no copy at step {step} in {dest}; have "
                            f"{[c.step for c in copies(dest)]}")
     manifest = json.loads((copy / "manifest.json").read_text())
     if _sha256(copy / CKPT) != manifest["point"]["sha256"]:
         raise RestoreError(f"{copy / CKPT} fails its sha256 check")
+    metrics_sha = manifest.get("metrics_sha256")    # None: copied without one
+    if metrics_sha and _sha256(copy / METRICS) != metrics_sha:
+        raise RestoreError(f"{copy / METRICS} fails its sha256 check")
 
     train_cfg = dict(manifest["train_cfg"])
     if corpus is not None:
         want = manifest.get("corpus_index_sha256")
-        have = _sha256(Path(corpus) / "index.json")
+        have = corpus_fingerprint(corpus)
         if want is None:
             print("WARNING: the copy recorded no corpus index; data not "
                   "verified", flush=True)
@@ -264,30 +284,38 @@ def restore(dest: Path, out: Path, *, corpus: Path | None = None,
             raise RestoreError(f"corpus {corpus} differs from the one the "
                                f"run was trained on (index.json sha256)")
         train_cfg["genome"] = {**train_cfg.get("genome", {}), "corpus": str(corpus)}
-    # --stop-at belongs to one invocation (the resume gate), not to the run:
-    # carried over, it would stop the restored run before its first step.
-    train_cfg["stop_at"] = 0
+    # Allocation settings belong to the copied job, not to the run: a carried
+    # stop_at stops the restored run before its first step, and a carried
+    # max_hours holds the next job to the old job's walltime. Dropped, they
+    # fall back to TrainConfig's defaults unless the resuming job sets them.
+    for k in ALLOCATION_FIELDS:
+        train_cfg.pop(k, None)
 
     out.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(copy / CKPT, out / CKPT)
+    if metrics_sha:
+        shutil.copyfile(copy / METRICS, out / METRICS)
     (out / "config.json").write_text(json.dumps(train_cfg, indent=2, default=str))
     print(f"restored step {step} into {out}", flush=True)
     return out / CKPT
 
 
 # ── helpers ─────────────────────────────────────────────────────────────────
-def _sha256(path: Path) -> str:
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text)
-    os.replace(tmp, path)
+def _fetch_metrics(transport, src: str, dst: Path) -> str | None:
+    """Copy the learning curve next to the checkpoint; its sha256, or None if
+    the run has none. pretrain appends to metrics.jsonl while it trains, so
+    the source is never re-hashed like the checkpoint: the copy may run past
+    the checkpoint's step (resume truncates that) and may end in a line still
+    being written, which is cut here so every published line parses."""
+    if not transport.exists(src):
+        print(f"WARNING: no {src}; the copy carries no learning curve", flush=True)
+        return None
+    transport.fetch(src, dst)
+    text = dst.read_text()
+    if not text.endswith("\n"):
+        text = text[:text.rfind("\n") + 1]
+        dst.write_text(text)
+    return _sha256(dst)
 
 
 def _default_corpus_index(run: str, train_cfg: dict) -> str | None:
