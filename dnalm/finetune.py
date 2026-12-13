@@ -11,9 +11,9 @@ Concatenate, don't subtract: Caduceus found it better to hand the head both
 vectors and let it learn which comparison matters.
 
 Three arms, differing ONLY in where the body's weights came from:
-   A) random init        the floor
-   B) public checkpoint  what a real pre-training budget buys
-   C) ours               the 24h run
+   A) random             random init, the floor
+   B) caduceus / ntv2    public checkpoints: what a real pre-training budget buys
+   C) dnalm              our own pre-trained checkpoint
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ import torch.nn as nn
 from sklearn.metrics import average_precision_score
 from tqdm import tqdm
 
-from .encoders import ALIASES, ENCODERS, canonical, load_encoder, set_trainable
+from .encoders import ENCODERS, canonical, load_encoder, set_trainable
 from .evaluate import BASE_ID, evaluate, format_table
 from .genome import Genome, GenomeConfig, reverse_complement
 from .model import DnaLM, ModelConfig
@@ -126,9 +126,6 @@ class VariantClassifier(nn.Module):
         L = tokens.shape[1]
         c, half = L // 2, self.cfg.pool_bp // 2
         return h[:, max(0, c - half): min(L, c + half), :].mean(dim=1)
-
-    # Alias preserved for tests/callers inspecting _pool
-    _pool = pool_tokens
 
     def forward_pooled(self, vec_ref: torch.Tensor, vec_alt: torch.Tensor) -> torch.Tensor:
         v = torch.cat([vec_ref, vec_alt], dim=-1)
@@ -414,9 +411,8 @@ def _cache_file_path(
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", required=True, choices=[*ENCODERS, *ALIASES],
-                    help="encoder to fine-tune; ours/public/windows are aliases "
-                         "for dnalm/caduceus/ntv2")
+    ap.add_argument("--arm", required=True, choices=ENCODERS,
+                    help="encoder to fine-tune")
     ap.add_argument("--checkpoint",
                     help=".pt file for dnalm (required); HF id or local dir for "
                          "caduceus/ntv2 (optional, wrapper default otherwise)")
@@ -444,9 +440,6 @@ def main() -> None:
     ap.add_argument("--no-rc-augment", action="store_true")
     ap.add_argument("--out", default="results/finetune")
     args = ap.parse_args()
-    # args.arm stays as typed: it names the output file, the cache file and the
-    # "arm" field, so old aliases (ours/public/windows) keep their old names.
-    # load_encoder resolves the alias itself.
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda":

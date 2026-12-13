@@ -87,7 +87,7 @@ def test_pool_window_is_narrower_than_the_sequence():
     cfg = HeadConfig(mode="frozen", pool_bp=16)
     m = VariantClassifier(DnaLM(TINY), cfg).eval()
     with torch.no_grad():
-        pooled = m._pool(torch.randint(0, 4, (1, 128)))
+        pooled = m.pool_tokens(torch.randint(0, 4, (1, 128)))
     assert pooled.shape == (1, 64)
     assert cfg.pool_bp < 128, "pooling the whole sequence defeats the purpose"
 

@@ -21,18 +21,13 @@ import torch.nn as nn
 
 from .interfaces import DnaEncoder
 
-# Arm names used before this module existed. Kept so old commands, result
-# files and plots keep working.
-ALIASES = {"ours": "dnalm", "public": "caduceus", "windows": "ntv2"}
-
 MODES = ("frozen", "adapter", "full")
 
 
 def canonical(name: str) -> str:
-    """Resolve an alias to its encoder name; reject unknown names."""
-    name = ALIASES.get(name, name)
+    """Return `name` if it is a registered encoder; reject unknown names."""
     if name not in ENCODERS:
-        known = ", ".join(ENCODERS + tuple(ALIASES))
+        known = ", ".join(ENCODERS)
         raise ValueError(f"unknown encoder {name!r}; expected one of: {known}")
     return name
 
@@ -45,7 +40,7 @@ def parse_spec(spec: str) -> tuple[str, str | None]:
 
 def load_encoder(name: str, checkpoint: str | None = None, *,
                  window: int | None = None, seed: int = 0) -> DnaEncoder:
-    """Build the encoder `name` (an alias is accepted).
+    """Build the encoder `name`.
 
     checkpoint: a local .pt file for 'dnalm' (required), a Hugging Face id or
         local directory for 'caduceus' / 'ntv2' (optional, defaults to the

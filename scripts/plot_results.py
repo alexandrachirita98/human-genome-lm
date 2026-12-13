@@ -29,39 +29,35 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from dnalm.encoders import ALIASES  # noqa: E402
 
 
 ARM_PALETTE = {
     "baseline": "#2563eb",
+    "context-4kb": "#0891b2",
     "conservation": "#059669",
     "conserved-windows": "#d97706",
     "no-rc": "#7c3aed",
     "repeat-ablation": "#dc2626",
     "phyloP (baseline)": "#374151",
     "random": "#6b7280",
-    "windows": "#0284c7",
-    "public": "#059669",
-    "ours": "#e11d48",
+    "ntv2": "#0284c7",
+    "caduceus": "#059669",
+    "dnalm": "#e11d48",
 }
 
 ARM_LABELS = {
     "baseline": "Baseline (DnaLM)",
+    "context-4kb": "4 kb Pre-training Context",
     "conservation": "Conservation-Weighted",
     "conserved-windows": "Conserved Windows",
     "no-rc": "No Reverse-Complement",
     "repeat-ablation": "No Repeat Downweight",
-    "phyloP (baseline)": "phyloP (100-way Baseline)",
+    "phyloP (baseline)": "phyloP (470-way Baseline)",
     "random": "Random Init",
-    "windows": "NTv2-50M (Windows)",
-    "public": "Caduceus-Ph (Public)",
-    "ours": "Ours (Pre-trained)",
+    "ntv2": "NTv2-50M",
+    "caduceus": "Caduceus-Ph",
+    "dnalm": "DnaLM (Pre-trained)",
 }
-# --arm also accepts the encoder names from dnalm.encoders; style them like
-# their old aliases so either spelling plots the same.
-for _alias, _name in ALIASES.items():
-    ARM_PALETTE[_name] = ARM_PALETTE[_alias]
-    ARM_LABELS[_name] = ARM_LABELS[_alias]
 
 
 def _style_mpl() -> None:

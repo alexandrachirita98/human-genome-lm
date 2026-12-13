@@ -1,4 +1,4 @@
-"""The shared encoder loader: names, aliases, dispatch and trainability.
+"""The shared encoder loader: names, dispatch and trainability.
 
 Offline: the Hugging Face wrappers are stubbed at from_pretrained, so this
 checks routing, not the downloaded models (test_caduceus / test_ntv2 do that).
@@ -16,27 +16,28 @@ from dnalm.ntv2 import NucleotideTransformerEncoder
 TINY = ModelConfig(hidden=32, layers=3, heads=2, ffn=64, max_len=64)
 
 
-@pytest.mark.parametrize("alias,name", [("ours", "dnalm"), ("public", "caduceus"),
-                                        ("windows", "ntv2"), ("random", "random")])
-def test_old_arm_names_resolve(alias, name):
-    assert canonical(alias) == name
+@pytest.mark.parametrize("name", ["dnalm", "caduceus", "ntv2", "random"])
+def test_encoder_names_resolve(name):
+    assert canonical(name) == name
 
 
-def test_unknown_name_is_rejected():
+@pytest.mark.parametrize("name", ["hyena", "ours", "public", "windows"])
+def test_unknown_name_is_rejected(name):
+    # ours/public/windows were the pre-registry arm names; they are gone.
     with pytest.raises(ValueError, match="unknown encoder"):
-        canonical("hyena")
+        canonical(name)
 
 
-def test_spec_splits_name_from_checkpoint_and_resolves_aliases():
+def test_spec_splits_name_from_checkpoint():
     assert parse_spec("caduceus") == ("caduceus", None)
-    assert parse_spec("public=org/model") == ("caduceus", "org/model")
+    assert parse_spec("caduceus=org/model") == ("caduceus", "org/model")
     assert parse_spec("dnalm=runs/a/ckpt.pt") == ("dnalm", "runs/a/ckpt.pt")
 
 
 def test_dnalm_roundtrip_and_window_check(tmp_path):
     ck = tmp_path / "ckpt.pt"
     DnaLM(TINY).save(ck)
-    body = load_encoder("ours", str(ck), window=64)
+    body = load_encoder("dnalm", str(ck), window=64)
     assert isinstance(body, DnaLM) and body.cfg.hidden == 32
     with pytest.raises(ValueError, match="max_len"):
         load_encoder("dnalm", str(ck), window=128)
@@ -84,12 +85,6 @@ def test_adapter_mode_needs_adapter_modules():
     with pytest.raises(ValueError, match="mode"):
         set_trainable(nn.Linear(2, 2), "lora")
 
-
-
-def test_registry_and_aliases_agree():
-    from dnalm.encoders import ALIASES, ENCODERS
-    assert set(ALIASES.values()) <= set(ENCODERS)
-    assert not set(ALIASES) & set(ENCODERS)
 
 
 def test_every_wrapper_satisfies_the_adapter_contract():
