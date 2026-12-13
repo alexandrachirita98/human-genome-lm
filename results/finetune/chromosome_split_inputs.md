@@ -36,6 +36,32 @@ The result is reused because every input that shapes it matches:
 The archived rows predate the seed store, so they carry no `data_version` or
 `train_settings` fields. This record holds that evidence instead.
 
+### Caduceus metrics (test chr22, from the archived JSON)
+
+All consequences, per seed, with bootstrap 95% CIs:
+
+| Seed | AUROC (95% CI) | AUPRC (95% CI) |
+| --- | --- | --- |
+| 1 | 0.5862 (0.5755-0.5959) | 0.1341 (0.1282-0.1411) |
+| 2 | 0.5854 (0.5748-0.5952) | 0.1335 (0.1275-0.1405) |
+| 3 | 0.5855 (0.5748-0.5952) | 0.1334 (0.1274-0.1403) |
+
+By consequence. Compare each AUPRC with its `pos_rate`, the AUPRC of a random
+score:
+
+| Consequence | n | Pathogenic | pos_rate | AUROC seeds 1 / 2 / 3 | AUPRC seeds 1 / 2 / 3 |
+| --- | ---: | ---: | ---: | --- | --- |
+| all | 32,101 | 3,328 | 0.1037 | 0.586 / 0.585 / 0.585 | 0.1341 / 0.1335 / 0.1334 |
+| missense | 5,373 | 2,354 | 0.4381 | 0.608 / 0.608 / 0.610 | 0.5444 / 0.5434 / 0.5450 |
+| splice | 7,777 | 914 | 0.1175 | 0.615 / 0.613 / 0.614 | 0.1691 / 0.1678 / 0.1681 |
+| intronic | 3,274 | 39 | 0.0119 | 0.480 / 0.480 / 0.476 | 0.0136 / 0.0135 / 0.0134 |
+| nonsense | 503 | 2 | 0.0040 | 0.568 / 0.570 / 0.572 | 0.0067 / 0.0067 / 0.0068 |
+| other | 15,174 | 19 | 0.0013 | 0.438 / 0.444 / 0.432 | 0.0011 / 0.0011 / 0.0011 |
+
+The seeds agree to within 0.002 AUROC on every stratum with more than a few
+dozen pathogenic variants. The intronic, nonsense and other strata hold 39, 2
+and 19 pathogenic variants, too few for their AUROC to mean much.
+
 ## Random-initialization arm
 
 `jobs/finetune_random.sh`: the main run's untrained 10 x 512 body (32.5M
