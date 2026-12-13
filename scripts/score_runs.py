@@ -87,6 +87,9 @@ def main() -> None:
                          "ntv2=InstaDeepAI/..., dnalm=path/to.pt; repeatable")
     ap.add_argument("--out-prefix", type=Path, default=Path("results/experiments"),
                     help="output path stem for the overall and by-stratum JSON files")
+    ap.add_argument("--window", type=int, default=1024,
+                    help="scoring window in letters. Keep 1024 for the arm table; "
+                         "other values are a side analysis (context-4kb at 4096)")
     args = ap.parse_args()
     runs = args.runs or ([] if args.encoder else sorted(Path("runs").glob("exp-*")))
 
@@ -131,7 +134,14 @@ def main() -> None:
         # window, and it has to be identical across arms or the comparison is
         # confounded by context length. context-4kb trained at 4096, which is
         # the thing being tested; it is still scored here like everyone else.
-        scores = zero_shot_llr(model, genome, variants, window=1024)
+        # --window 4096 is the separate question "does this model USE the extra
+        # context?": compare a run against itself at 1024, never across arms.
+        # Hold letters per batch at 32 x 1024: in eval mode PyTorch's fused
+        # encoder builds the full attention matrix, so batch 32 at 4096 asks for
+        # 16 GiB per layer and dies on a 40 GB A100 (job 327012). Batch size
+        # does not change any variant's score.
+        scores = zero_shot_llr(model, genome, variants, window=args.window,
+                               batch_size=max(1, 32 * 1024 // args.window))
         ok = ~np.isnan(scores)
         if usable is None:
             usable = ok
