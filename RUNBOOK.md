@@ -132,7 +132,9 @@ exists. Resubmitting the same command continues a killed run.
 Each job gets its own `--max-hours` allowance, measured from that job's start;
 `train_hours` in `run.json` is the run's cumulative training time. A resume
 fails before training if the checkpoint is missing, unreadable, or was trained
-with different run settings (anything except `--max-hours` and `--stop-at`).
+with different run settings. Only the per-job settings `max_hours`, `stop_at`
+and `ckpt_every_min` may change, and the corpus may move to another path if
+its `index.json` is identical.
 The context-4kb command gives the longer-window run extra time to reach that
 step target. Checkpoints stay under `runs/`; zero-shot reports for public models
 go to `results/zeroshot/` and frozen Caduceus reports go to `results/finetune/`.
@@ -188,19 +190,24 @@ How a copy is published:
 2. Its sha256 must match the source both before and after the transfer. A
    mismatch means the transfer broke or `pretrain` replaced `ckpt_last.pt`
    during the copy. The checkpoint must also load.
-3. The copy is renamed to `step_<step>/` with `manifest.json`, which holds
-   the training config and the sha256 of the corpus `index.json`, and
-   `config.json`.
-4. `recovery_point.json` is rewritten atomically with the step, the training
+3. The run's `metrics.jsonl` is copied next to it, cut to its last complete
+   line (`pretrain` appends to it while training, so it may run past the
+   checkpoint's step; resume truncates that).
+4. The copy is renamed to `step_<step>/` with `manifest.json`, which holds
+   the training config, the sha256 of the checkpoint, of `metrics.jsonl` and
+   of the corpus `index.json`, and `config.json`.
+5. `recovery_point.json` is rewritten atomically with the step, the training
    hours and the UTC copy time. Only then is the oldest copy deleted, so two
    verified copies remain.
 
 A failed, interrupted or unreachable transfer exits non-zero and prints the
 unchanged recovery point. The next `push` removes its staging directory.
-`restore` refuses a non-empty `--out`, a copy whose sha256 no longer matches,
-and a `--corpus` whose `index.json` differs from the recorded one. It clears
-`stop_at`, which is specific to one invocation, and keeps the target steps
-and LR schedule.
+`restore` refuses a non-empty `--out`, a checkpoint or `metrics.jsonl` whose
+sha256 no longer matches, and a `--corpus` whose `index.json` differs from the
+recorded one. It restores the learning curve with the checkpoint, keeps the
+target steps and LR schedule, and drops the copied job's per-job settings
+(`max_hours`, `stop_at`, `ckpt_every_min`): pass `--max-hours` to the resuming
+job as for any other allocation.
 
 ### Manual handoff between allocations
 
@@ -271,4 +278,5 @@ reports every failing gate in one pass.
 | Disk full mid-run | Quota on the filesystem being written | Read the `df -h .` line in the job log; clean old `runs/` |
 | Out of VRAM or RAM on a small local GPU | Batch or window too large | Lower `--batch-size` or `--window`, or use the cluster |
 | Conservation gate skipped | No `data/raw/phyloP.bw` | `bash scripts/download_conservation.sh` |
+| Gate 6 fails with `no data/raw/phyloP.bw` | The weighted loss cannot be gated without the bigWig | Download it, or set `GATE_ALLOW_NO_CONSERVATION=1` to gate only the uniform-loss arm (a laptop without the 15 GiB of tracks) |
 | Gate 7 skipped | No `data/variants/clinvar.parquet` | `./run.sh variants` |

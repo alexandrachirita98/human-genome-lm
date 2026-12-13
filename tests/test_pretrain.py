@@ -125,8 +125,10 @@ def test_run_record_separates_pause_from_completion_across_allocations(
     # Cumulative training time grows by this job only, never the gap.
     assert 0 < (done["train_hours"] - paused["train_hours"]) * 3600 < second_job
 
+    # The pause is history in run.json; left in the log it would be an end
+    # record mid-curve that every reader of metrics.jsonl must skip.
     ends = [(r["outcome"], r["step"]) for r in records(out) if "outcome" in r]
-    assert ends == [("paused", 6), ("complete", 12)]
+    assert ends == [("complete", 12)]
 
 
 def test_resume_from_behind_the_log_keeps_only_the_surviving_trajectory(

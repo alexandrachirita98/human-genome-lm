@@ -38,6 +38,7 @@ from tqdm import tqdm
 
 from .encoders import ENCODERS, canonical, load_encoder, set_trainable
 from .evaluate import BASE_ID, evaluate, format_table
+from .files import sha256
 from .genome import Genome, GenomeConfig, reverse_complement
 from .model import DnaLM, ModelConfig
 from .variants import gene_disjoint_split, load
@@ -394,16 +395,8 @@ def train_arm(
 
 
 def _sha256(path: str | Path) -> str:
-    """Content hash of a file, or of every file under a directory."""
-    p, h = Path(path), hashlib.sha256()
-    files = sorted(f for f in p.rglob("*") if f.is_file()) if p.is_dir() else [p]
-    for f in files:
-        if p.is_dir():
-            h.update(str(f.relative_to(p)).encode())
-        with open(f, "rb") as fh:
-            for chunk in iter(lambda: fh.read(1 << 20), b""):
-                h.update(chunk)
-    return h.hexdigest()[:16]
+    """Short content hash of a file or directory, for run identities."""
+    return sha256(path)[:16]
 
 
 def encoder_fingerprint(arm: str, checkpoint: str | None) -> str:
@@ -680,16 +673,12 @@ def main(argv: list[str] | None = None) -> None:
         Ta = np.empty((0, 0), dtype=np.uint8)
         gc.collect()
 
+    # Every result row names its run: the identity fields a reader groups by,
+    # with the arm as typed (not canonical) and the seed store key.
     run_fields = {
-        "arm": args.arm,
-        "mode": args.mode,
-        "label_frac": args.label_frac,
-        "split_col": args.split_col,
-        "checkpoint": args.checkpoint,
-        "encoder": identity["encoder"],
-        "data_version": identity["data_version"],
-        "run_key": store.key,
-        "train_settings": identity["train_settings"],
+        "arm": args.arm, "mode": args.mode, "run_key": store.key,
+        **{k: identity[k] for k in ("label_frac", "split_col", "checkpoint",
+                                    "encoder", "data_version", "train_settings")},
     }
 
     for seed in pending:

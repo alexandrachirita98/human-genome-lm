@@ -15,19 +15,20 @@ import pytest
 import torch
 
 from dnalm import backup
+from dnalm import pretrain as pretrain_module
 
 REPO = Path(__file__).resolve().parents[1]
 HOUR = 3600.0
 
 
 def write_ckpt(run: Path, step: int, elapsed_h: float, steps: int = 1000,
-               status: str = "running") -> None:
+               status: str = "running", **train_cfg) -> None:
     """A checkpoint with the keys pretrain.Trainer.save writes that backup reads."""
     run.mkdir(parents=True, exist_ok=True)
     torch.save({"step": step, "elapsed": elapsed_h * HOUR, "status": status,
                 "state": {"w": torch.full((4,), float(step))},
                 "train_cfg": {"steps": steps, "stop_at": 0,
-                              "genome": {"corpus": "data/corpus"}}},
+                              "genome": {"corpus": "data/corpus"}, **train_cfg}},
                run / "ckpt_last.pt")
 
 
@@ -216,6 +217,35 @@ def test_restore_refuses_a_copy_damaged_on_the_workstation(tmp_path):
         backup.restore(dest, tmp_path / "restored")
 
 
+def test_restore_leaves_allocation_settings_to_the_next_job(tmp_path):
+    # The copied job ran with a 2.5 h walltime net, a resume-gate stop and a
+    # drill checkpoint cadence; none of them describes the job that resumes.
+    run, dest = tmp_path / "run", tmp_path / "ws"
+    write_ckpt(run, step=100, elapsed_h=0.0, max_hours=2.5, stop_at=6,
+               ckpt_every_min=1.0)
+    push(run, dest)
+    out = tmp_path / "restored"
+
+    backup.restore(dest, out)
+
+    cfg = pretrain_module._load_train_config(out / "config.json")
+    assert (cfg.max_hours, cfg.stop_at, cfg.ckpt_every_min) == (0.0, 0, 30.0)
+    assert cfg.steps == 1000                         # the run itself is kept
+
+
+def test_restore_refuses_a_learning_curve_damaged_on_the_workstation(tmp_path):
+    run, dest = tmp_path / "run", tmp_path / "ws"
+    write_ckpt(run, step=100, elapsed_h=0.0)
+    (run / "metrics.jsonl").write_text('{"step": 50, "loss": 1.3}\n')
+    push(run, dest)
+    m = dest / backup.recovery_point(dest).copy / "metrics.jsonl"
+    m.write_text('{"step": 50, "loss": 0.1}\n')
+
+    with pytest.raises(backup.RestoreError, match="sha256"):
+        backup.restore(dest, tmp_path / "restored")
+    assert not (tmp_path / "restored").exists()
+
+
 # ── restore drill: the normal training command continues from the copy ──────
 def tiny_corpus(root: Path) -> Path:
     """Two random chromosomes in the build_corpus.py layout, so the drill
@@ -237,17 +267,22 @@ def pretrain(*args):
                    cwd=REPO, env=env, check=True, capture_output=True)
 
 
-def test_restored_copy_trains_beyond_its_step(tmp_path):
+def test_restored_copy_continues_one_learning_curve(tmp_path):
+    # --smoke logs every 10 steps and validates every 25.
     corpus = tiny_corpus(tmp_path / "shared/data/corpus")
     run, dest = tmp_path / "shared/runs/main", tmp_path / "ws"
     pretrain("--smoke", "--no-conservation", "--corpus", corpus,
-             "--steps", 12, "--stop-at", 6, "--out", run)
+             "--steps", 40, "--stop-at", 20, "--out", run)
     push(run, dest)
-    assert backup.recovery_point(dest).step == 6
+    assert backup.recovery_point(dest).step == 20
 
     out = tmp_path / "ws_run"                  # clean, nothing from the original
     backup.restore(dest, out, corpus=corpus)
     pretrain("--config", out / "config.json", "--out", out, "--resume")
 
     ck = torch.load(out / "ckpt_last.pt", map_location="cpu", weights_only=False)
-    assert ck["step"] == 12
+    assert ck["step"] == 40
+    recs = [json.loads(l) for l in (out / "metrics.jsonl").read_text().splitlines()]
+    assert [r["step"] for r in recs if "loss" in r] == [10, 20, 30, 40]
+    assert [(r["outcome"], r["step"]) for r in recs if "outcome" in r] == [
+        ("complete", 40)]

@@ -8,7 +8,6 @@ Run:
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -22,10 +21,15 @@ import numpy as np
 import torch
 
 from .conserve import ConservationConfig
+from .files import sha256, write_atomic
 from .genome import PAD_TOKEN, Genome, GenomeConfig
 from .model import DnaLM, ModelConfig, mask_tokens, weighted_mlm_loss
 
 LN4 = math.log(4)     # 1.386, the "random guessing" line.
+
+# Where a run stands, in run.json and in every checkpoint. Paused and complete
+# are both clean stops; only complete ends the run.
+RUNNING, PAUSED, COMPLETE = "running", "paused", "complete"
 
 
 @dataclass
@@ -80,7 +84,7 @@ RELOCATABLE_FIELDS = {"genome.corpus"}
 
 def corpus_fingerprint(corpus: str | Path) -> str | None:
     p = Path(corpus) / "index.json"
-    return hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None
+    return sha256(p) if p.exists() else None
 
 
 def _flatten(d: dict, prefix: str = "") -> dict:
@@ -230,7 +234,7 @@ class Trainer:
                 "vs_random": val - LN4}          # negative = better than chance
 
     # ── checkpoints ──────────────────────────────────────────────────────────
-    def save(self, tag: str = "last", status: str = "running") -> Path:
+    def save(self, tag: str = "last", status: str = RUNNING) -> Path:
         elapsed = time.time() - self.t0
         self._train_hours = elapsed / 3600
         p = self.out / f"ckpt_{tag}.pt"
@@ -339,7 +343,7 @@ class Trainer:
         self.out.mkdir(parents=True, exist_ok=True)
         (self.out / "config.json").write_text(json.dumps(asdict(self.cfg),
                                                          indent=2, default=str))
-        self._write_record("running")
+        self._write_record(RUNNING)
         if self._resumed_step is not None:
             self._truncate_metrics(self._resumed_step)
         log = (self.out / "metrics.jsonl").open("a")
@@ -394,9 +398,9 @@ class Trainer:
         # A pause (walltime, SIGTERM, --stop-at) and a completed schedule look
         # the same from the step count alone when --steps is unknown to the
         # reader, so the outcome is written down explicitly.
-        outcome = "complete" if self.step >= self.cfg.steps else "paused"
+        outcome = COMPLETE if self.step >= self.cfg.steps else PAUSED
         self.save("last", outcome)
-        self.save("final" if outcome == "complete" else f"step{self.step}",
+        self.save("final" if outcome == COMPLETE else f"step{self.step}",
                   outcome)
         self._write_record(outcome)
         v = self.validate()
@@ -407,39 +411,41 @@ class Trainer:
         log.close()
 
     def _truncate_metrics(self, step: int) -> None:
-        """Drop records past the restored step. After an abrupt stop the log
-        runs ahead of the newest surviving checkpoint, and the steps between
-        are about to be retrained along a different trajectory; keeping both
-        would give the learning curve two values for the same step."""
+        """Drop records past the restored step, and the earlier job's pause
+        record. After an abrupt stop the log runs ahead of the newest
+        surviving checkpoint, and the steps between are about to be retrained
+        along a different trajectory; keeping both would give the learning
+        curve two values for the same step. A pause record left mid-log would
+        read as the run's end to anything taking the last `done` line; the
+        pause itself stays recorded in run.json and the job's log."""
         p = self.out / "metrics.jsonl"
         if not p.exists():
             return
         lines = p.read_text().splitlines()
-        keep = [l for l in lines if l.strip()
-                and json.loads(l).get("step", 0) <= step]
+        keep = []
+        for l in lines:
+            if not l.strip():
+                continue
+            r = json.loads(l)
+            if r.get("step", 0) <= step and r.get("outcome") != PAUSED:
+                keep.append(l)
         if len(keep) < len(lines):
             print(f"[resume] dropped {len(lines) - len(keep)} metrics records "
-                  f"past step {step}", flush=True)
-            _write_atomic(p, "".join(l + "\n" for l in keep))
+                  f"past step {step} or marking a pause", flush=True)
+            write_atomic(p, "".join(l + "\n" for l in keep))
 
     def _write_record(self, status: str) -> None:
         """run.json: what the run is and where it stands, for the operator
         deciding whether to resubmit and for the backup of the checkpoint."""
-        _write_atomic(self.out / "run.json", json.dumps({
+        write_atomic(self.out / "run.json", json.dumps({
             "run_id": self.run_id,
-            "status": status,             # running | paused | complete
+            "status": status,             # RUNNING | PAUSED | COMPLETE
             "step": self.step,
             "steps": self.cfg.steps,
             "train_hours": self._train_hours,
             "checkpoint": "ckpt_last.pt",
-            "final_checkpoint": "ckpt_final.pt" if status == "complete" else None,
+            "final_checkpoint": "ckpt_final.pt" if status == COMPLETE else None,
         }, indent=2) + "\n")
-
-
-def _write_atomic(path: Path, text: str) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text)
-    os.replace(tmp, path)
 
 
 def _load_train_config(path: str | Path) -> TrainConfig:

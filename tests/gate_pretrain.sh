@@ -40,11 +40,19 @@ test -f "$CORPUS/index.json" || {
   echo "no corpus at $CORPUS: do stage 2 first"; exit 1; }
 
 # Conservation weights need the phyloP/phastCons bigWigs. Without them the
-# checks below still exercise everything they are about (reproducibility,
-# resume, signals, allocations), so run the uniform-loss arm instead of failing.
+# checks below still exercise reproducibility, resume, signals and allocations,
+# but not the weighted loss the headline arm trains with. So the uniform-loss
+# fallback is opt-in: a gate that silently dropped conservation would pass on
+# a machine that cannot run the real configuration.
 NOCONS=()
 if [[ ! -f data/raw/phyloP.bw ]]; then
-  echo "WARNING: no data/raw/phyloP.bw: running the gate with --no-conservation"
+  if [[ "${GATE_ALLOW_NO_CONSERVATION:-0}" != 1 ]]; then
+    echo "no data/raw/phyloP.bw: download it (RUNBOOK), or rerun with"
+    echo "GATE_ALLOW_NO_CONSERVATION=1 to gate the uniform-loss arm only"
+    exit 1
+  fi
+  echo "WARNING: GATE_ALLOW_NO_CONSERVATION=1 and no data/raw/phyloP.bw:"
+  echo "         gating with --no-conservation; the weighted loss is NOT checked"
   NOCONS=(--no-conservation)
 fi
 pretrain() { ./run.sh pretrain --smoke "${NOCONS[@]}" --corpus "$CORPUS" "$@"; }
