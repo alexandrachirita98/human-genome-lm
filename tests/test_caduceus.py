@@ -17,6 +17,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from dnalm.caduceus import CaduceusEncoder
+from dnalm.encoders import set_trainable
 from dnalm.finetune import HeadConfig, VariantClassifier
 from dnalm.genome import MASK_TOKEN, N_TOKEN, PAD_TOKEN, VOCAB_SIZE
 
@@ -131,14 +132,14 @@ def test_logits_channel_order_matches_acgt(stub_encoder: CaduceusEncoder):
 def test_set_trainable_modes(stub_encoder: CaduceusEncoder):
     tot = sum(p.numel() for p in stub_encoder.parameters())
 
-    stub_encoder.set_trainable("frozen")
+    set_trainable(stub_encoder, "frozen")
     assert sum(p.numel() for p in stub_encoder.parameters() if p.requires_grad) == 0
 
-    stub_encoder.set_trainable("adapter")
+    set_trainable(stub_encoder, "adapter")
     tr_adapter = sum(p.numel() for p in stub_encoder.parameters() if p.requires_grad)
     assert 0 < tr_adapter < tot
 
-    stub_encoder.set_trainable("full")
+    set_trainable(stub_encoder, "full")
     tr_full = sum(p.numel() for p in stub_encoder.parameters() if p.requires_grad)
     assert tr_full == tot
 

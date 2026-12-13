@@ -34,6 +34,7 @@ import torch.nn as nn
 from sklearn.metrics import average_precision_score
 from tqdm import tqdm
 
+from .encoders import ALIASES, ENCODERS, canonical, load_encoder, set_trainable
 from .evaluate import BASE_ID, evaluate, format_table
 from .genome import Genome, GenomeConfig, reverse_complement
 from .model import DnaLM, ModelConfig
@@ -106,34 +107,6 @@ def _prefetch_batches(batches, device: str, queue_size: int = 4):
         pool.shutdown(wait=False)
 
 
-def _set_body_trainable(body: nn.Module, mode: str) -> None:
-    """Delegate trainability to the encoder wrapper if supported, else DnaLM layout."""
-    if hasattr(body, "set_trainable"):
-        body.set_trainable(mode)
-        return
-
-    if mode == "full":
-        for p in body.parameters():
-            p.requires_grad = True
-        return
-
-    for p in body.parameters():
-        p.requires_grad = False
-
-    if mode == "frozen":
-        return
-
-    if mode == "adapter":
-        for blk in body.encoder.layers[-2:]:
-            for p in blk.parameters():
-                p.requires_grad = True
-        for p in body.norm.parameters():
-            p.requires_grad = True
-        return
-
-    raise ValueError(f"Unknown mode: {mode!r}")
-
-
 class VariantClassifier(nn.Module):
     def __init__(self, body: DnaLM, cfg: HeadConfig):
         super().__init__()
@@ -142,7 +115,7 @@ class VariantClassifier(nn.Module):
         self.head = nn.Sequential(
             nn.Linear(2 * h, cfg.hidden), nn.GELU(),
             nn.Dropout(cfg.dropout), nn.Linear(cfg.hidden, 1))
-        _set_body_trainable(self.body, cfg.mode)
+        set_trainable(self.body, cfg.mode)
 
     def pool_tokens(self, tokens: torch.Tensor) -> torch.Tensor:
         """Mean-pool a window CENTRED on the variant. A variant's effect is
@@ -421,26 +394,6 @@ def train_arm(
     return model
 
 
-def _load_body(arm: str, checkpoint: str | None, window: int, seed: int) -> nn.Module:
-    if arm == "random":
-        torch.manual_seed(seed)
-        return DnaLM(ModelConfig(max_len=window))
-    if arm == "windows":
-        from .ntv2 import NucleotideTransformerEncoder
-        return NucleotideTransformerEncoder.from_pretrained(
-            checkpoint or NucleotideTransformerEncoder.DEFAULT_ID
-        )
-    if not checkpoint:
-        raise SystemExit(f"--arm {arm} needs --checkpoint")
-    if arm == "public":
-        from .caduceus import CaduceusEncoder
-        return CaduceusEncoder.from_pretrained(checkpoint)
-    body, _ = DnaLM.load(checkpoint, strict=False)
-    if window > body.cfg.max_len:
-        raise ValueError(f"--window {window} > checkpoint max_len {body.cfg.max_len}")
-    return body
-
-
 def _cache_file_path(
     cache_dir: str | None,
     arm: str,
@@ -461,8 +414,12 @@ def _cache_file_path(
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--arm", required=True, choices=["random", "public", "windows", "ours"])
-    ap.add_argument("--checkpoint", help="required for --arm ours/public")
+    ap.add_argument("--arm", required=True, choices=[*ENCODERS, *ALIASES],
+                    help="encoder to fine-tune; ours/public/windows are aliases "
+                         "for dnalm/caduceus/ntv2")
+    ap.add_argument("--checkpoint",
+                    help=".pt file for dnalm (required); HF id or local dir for "
+                         "caduceus/ntv2 (optional, wrapper default otherwise)")
     ap.add_argument("--mode", default="frozen",
                     choices=["frozen", "adapter", "full"])
     ap.add_argument("--variants", default="data/variants/clinvar.parquet")
@@ -487,6 +444,9 @@ def main() -> None:
     ap.add_argument("--no-rc-augment", action="store_true")
     ap.add_argument("--out", default="results/finetune")
     args = ap.parse_args()
+    # args.arm stays as typed: it names the output file, the cache file and the
+    # "arm" field, so old aliases (ours/public/windows) keep their old names.
+    # load_encoder resolves the alias itself.
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda":
@@ -556,7 +516,7 @@ def main() -> None:
 
     frozen_cache: dict[str, tuple[torch.Tensor, torch.Tensor]] | None = None
     hidden_dim: int | None = None
-    if cfg.mode == "frozen" and args.arm in ("public", "windows", "ours") and args.label_frac >= 1.0:
+    if cfg.mode == "frozen" and canonical(args.arm) != "random" and args.label_frac >= 1.0:
         cache_path = _cache_file_path(
             args.cache_dir, args.arm, args.checkpoint, args.split_col,
             cfg.window, cfg.pool_bp, cfg.average_rc,
@@ -571,7 +531,7 @@ def main() -> None:
                 f"(extract_batch_size={extract_bs})...",
                 flush=True,
             )
-            shared_body = _load_body(args.arm, args.checkpoint, args.window, seed=0)
+            shared_body = load_encoder(args.arm, args.checkpoint, window=args.window, seed=0)
             hidden_dim = shared_body.hidden_size
             tmp_clf = VariantClassifier(shared_body, cfg).to(device)
             frozen_cache = {
@@ -623,7 +583,7 @@ def main() -> None:
             assert hidden_dim is not None
             body = DnaLM(ModelConfig(hidden=hidden_dim, layers=1, heads=1, ffn=4, max_len=16))
         else:
-            body = _load_body(args.arm, args.checkpoint, args.window, seed=seed)
+            body = load_encoder(args.arm, args.checkpoint, window=args.window, seed=seed)
 
         model = train_arm(body, cfg, train_pairs, val_pairs, seed, device, frozen_cache=frozen_cache)
 

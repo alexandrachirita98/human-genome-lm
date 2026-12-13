@@ -167,20 +167,9 @@ class NucleotideTransformerEncoder(nn.Module):
             return base.encoder.layer
         raise AttributeError("Underlying NTv2 model has no encoder.layer or layers module list")
 
-    def set_trainable(self, mode: str) -> None:
-        if mode == "frozen":
-            for p in self.parameters():
-                p.requires_grad_(False)
-        elif mode == "full":
-            for p in self.parameters():
-                p.requires_grad_(True)
-        elif mode == "adapter":
-            for p in self.parameters():
-                p.requires_grad_(False)
-            for p in self.layers[-1].parameters():
-                p.requires_grad_(True)
-        else:
-            raise ValueError(f"Unknown trainable mode: {mode!r}")
+    def adapter_modules(self) -> list[nn.Module]:
+        """What 'adapter' fine-tuning unfreezes: the last transformer block."""
+        return [self.layers[-1]]
 
     @classmethod
     def from_pretrained(

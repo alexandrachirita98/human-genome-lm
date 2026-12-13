@@ -38,7 +38,8 @@ class GenomeSampler(Protocol):
 # 2. The model's embed / logits calls   (owner: A  →  B, D)
 # ─────────────────────────────────────────────────────────────────────────────
 class DnaEncoder(Protocol):
-    """The body. Two calls, and nothing else is public API."""
+    """The body. Two calls, plus which modules stage 2 may adapt; nothing
+    else is public API."""
 
     hidden_size: int
 
@@ -48,6 +49,11 @@ class DnaEncoder(Protocol):
 
     def embed(self, tokens):       # (B, L) int64 -> (B, L, hidden_size) float
         """Hidden states, no head. Stage 2 and the frozen probe."""
+        ...
+
+    def adapter_modules(self):     # -> list[nn.Module]
+        """The modules 'adapter' fine-tuning unfreezes (typically the top
+        blocks + final norm). Read by dnalm.encoders.set_trainable."""
         ...
 
 

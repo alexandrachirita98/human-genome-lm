@@ -7,6 +7,7 @@ import pytest
 import torch
 import torch.nn as nn
 
+from dnalm.encoders import set_trainable
 from dnalm.finetune import HeadConfig, VariantClassifier
 from dnalm.genome import MASK_TOKEN, PAD_TOKEN, VOCAB_SIZE
 from dnalm.ntv2 import NucleotideTransformerEncoder
@@ -110,14 +111,14 @@ def test_logits_scores_masked_position_across_acgt(stub_ntv2: NucleotideTransfor
 def test_set_trainable_modes(stub_ntv2: NucleotideTransformerEncoder):
     tot = sum(p.numel() for p in stub_ntv2.parameters())
 
-    stub_ntv2.set_trainable("frozen")
+    set_trainable(stub_ntv2, "frozen")
     assert sum(p.numel() for p in stub_ntv2.parameters() if p.requires_grad) == 0
 
-    stub_ntv2.set_trainable("adapter")
+    set_trainable(stub_ntv2, "adapter")
     tr_adapter = sum(p.numel() for p in stub_ntv2.parameters() if p.requires_grad)
     assert 0 < tr_adapter < tot
 
-    stub_ntv2.set_trainable("full")
+    set_trainable(stub_ntv2, "full")
     assert sum(p.numel() for p in stub_ntv2.parameters() if p.requires_grad) == tot
 
 

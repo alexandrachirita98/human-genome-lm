@@ -93,33 +93,13 @@ class CaduceusEncoder(nn.Module):
         full_logits = out.logits if hasattr(out, "logits") else out[0]
         return full_logits.index_select(dim=-1, index=self.base_ids)
 
-    # ── Stage 2 fine-tuning trainability control ──────────────────────────────
-    def set_trainable(self, mode: str) -> None:
-        if mode == "full":
-            for p in self.parameters():
-                p.requires_grad = True
-            return
-
-        for p in self.parameters():
-            p.requires_grad = False
-
-        if mode == "frozen":
-            return
-
-        if mode == "adapter":
-            backbone = getattr(self.hf_model, "caduceus", None) or getattr(self.hf_model, "backbone", self.hf_model)
-            inner = getattr(backbone, "backbone", backbone)
-            layers = getattr(inner, "layers", None)
-            if layers is None or len(layers) < 2:
-                raise AttributeError(f"Could not locate .layers on Caduceus backbone ({type(inner)})")
-            for blk in layers[-2:]:
-                for p in blk.parameters():
-                    p.requires_grad = True
-            for norm_attr in ("norm_f", "norm"):
-                norm = getattr(inner, norm_attr, None)
-                if norm is not None:
-                    for p in norm.parameters():
-                        p.requires_grad = True
-            return
-
-        raise ValueError(f"Unknown trainability mode: {mode!r}")
+    # ── Stage 2 fine-tuning ──────────────────────────────────────────────────
+    def adapter_modules(self) -> list[nn.Module]:
+        """What 'adapter' fine-tuning unfreezes: the last two blocks + final norm."""
+        backbone = getattr(self.hf_model, "caduceus", None) or getattr(self.hf_model, "backbone", self.hf_model)
+        inner = getattr(backbone, "backbone", backbone)
+        layers = getattr(inner, "layers", None)
+        if layers is None or len(layers) < 2:
+            raise AttributeError(f"Could not locate .layers on Caduceus backbone ({type(inner)})")
+        norms = [getattr(inner, a) for a in ("norm_f", "norm") if getattr(inner, a, None) is not None]
+        return [*layers[-2:], *norms]

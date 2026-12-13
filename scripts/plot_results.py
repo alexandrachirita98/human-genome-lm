@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 from pathlib import Path
 
 import matplotlib
@@ -26,6 +27,9 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from dnalm.encoders import ALIASES  # noqa: E402
 
 
 ARM_PALETTE = {
@@ -53,6 +57,11 @@ ARM_LABELS = {
     "public": "Caduceus-Ph (Public)",
     "ours": "Ours (Pre-trained)",
 }
+# --arm also accepts the encoder names from dnalm.encoders; style them like
+# their old aliases so either spelling plots the same.
+for _alias, _name in ALIASES.items():
+    ARM_PALETTE[_name] = ARM_PALETTE[_alias]
+    ARM_LABELS[_name] = ARM_LABELS[_alias]
 
 
 def _style_mpl() -> None:
