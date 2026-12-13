@@ -298,7 +298,13 @@ def _load_train_config(path: str | Path) -> TrainConfig:
     first cfg.model.hidden raises AttributeError. json.loads gives no hint of
     the dataclass types, so each nesting level is reconstructed explicitly.
     """
-    raw = json.loads(Path(path).read_text())
+    return train_config_from_dict(json.loads(Path(path).read_text()))
+
+
+def train_config_from_dict(raw: dict) -> TrainConfig:
+    """TrainConfig from a plain dict: a --config JSON or a checkpoint's
+    `train_cfg`, both written by asdict()."""
+    raw = dict(raw)
     if isinstance(raw.get("model"), dict):
         raw["model"] = ModelConfig(**raw["model"])
     if isinstance(raw.get("genome"), dict):
