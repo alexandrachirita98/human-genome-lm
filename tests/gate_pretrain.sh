@@ -1,10 +1,11 @@
 #!/bin/bash
-# Stage-6 gate. Four checks, ~2 minutes, no GPU.
+# Stage-6 gate. Five checks, ~2 minutes, no GPU.
 #
 #   A. 50 steps: starts at ln(4), does not collapse, no NaN, validation runs
 #   B. two identical runs are IDENTICAL   <- without this, C proves nothing
 #   C. interrupt + resume == straight through, BIT-EXACT
 #   D. SIGTERM -> loadable checkpoint -> clean exit
+#   E. a job that exhausted its --max-hours is resumed by one that ADVANCES
 #
 # Check B before C is the whole trick. A resume test can only prove something
 # if training is reproducible in the first place; if two fresh runs with the
@@ -38,8 +39,18 @@ say() { printf '\n\033[1m── %s\033[0m\n' "$1"; }
 test -f "$CORPUS/index.json" || {
   echo "no corpus at $CORPUS: do stage 2 first"; exit 1; }
 
+# Conservation weights need the phyloP/phastCons bigWigs. Without them the
+# checks below still exercise everything they are about (reproducibility,
+# resume, signals, allocations), so run the uniform-loss arm instead of failing.
+NOCONS=()
+if [[ ! -f data/raw/phyloP.bw ]]; then
+  echo "WARNING: no data/raw/phyloP.bw: running the gate with --no-conservation"
+  NOCONS=(--no-conservation)
+fi
+pretrain() { ./run.sh pretrain --smoke "${NOCONS[@]}" --corpus "$CORPUS" "$@"; }
+
 say "A  $STEPS steps straight through"
-./run.sh pretrain --smoke --steps "$STEPS" --corpus "$CORPUS" --out "$TMP/full" \
+pretrain --steps "$STEPS" --out "$TMP/full" \
   >"$TMP/full.log" 2>&1 || { tail -30 "$TMP/full.log"; exit 1; }
 grep -m1 '^device' "$TMP/full.log"
 python - "$TMP/full.log" <<'PY'
@@ -58,7 +69,7 @@ print(f"  validation ran {len(val)}x, last val_loss {val[-1]['val_loss']:.4f}")
 PY
 
 say "B  training must be REPRODUCIBLE before resume can be tested"
-./run.sh pretrain --smoke --steps "$STEPS" --corpus "$CORPUS" --out "$TMP/again" \
+pretrain --steps "$STEPS" --out "$TMP/again" \
   >"$TMP/again.log" 2>&1
 python - "$TMP/full" "$TMP/again" <<'PY'
 import sys
@@ -81,8 +92,8 @@ print("  OK: same seed gives the same model")
 PY
 
 say "C  interrupt + resume must be BIT-EXACT"
-./run.sh pretrain --smoke --steps "$STEPS" --stop-at "$STOP" \
-  --corpus "$CORPUS" --out "$TMP/r" >"$TMP/r1.log" 2>&1
+pretrain --steps "$STEPS" --stop-at "$STOP" --out "$TMP/r" >"$TMP/r1.log" 2>&1
+cp "$TMP/r/run.json" "$TMP/r1.run.json"
 python - "$TMP/r/ckpt_last.pt" "$STOP" <<'PY'
 import sys
 
@@ -93,8 +104,7 @@ print(f"  phase 1 stopped at step {ck['step']} (asked for {sys.argv[2]})")
 assert ck["step"] == int(sys.argv[2]), "--stop-at did not stop where asked"
 PY
 # Resume with the SAME --steps, no --stop-at, and run to the end.
-./run.sh pretrain --smoke --steps "$STEPS" --resume \
-  --corpus "$CORPUS" --out "$TMP/r" >"$TMP/r2.log" 2>&1
+pretrain --steps "$STEPS" --resume --out "$TMP/r" >"$TMP/r2.log" 2>&1
 grep -m1 'resumed from' "$TMP/r2.log" || { echo "did not resume!"; exit 1; }
 python - "$TMP/full" "$TMP/r" <<'PY'
 import sys
@@ -132,6 +142,18 @@ assert a["sched"]["last_epoch"] == b["sched"]["last_epoch"], \
     "FAIL: scheduler not restored, the LR will jump on every requeue"
 print("  OK: weights, optimizer moments and scheduler all match")
 PY
+# The run record must tell the pause from the completion, and keep one run.
+python - "$TMP/r1.run.json" "$TMP/r/run.json" "$STOP" "$STEPS" <<'PY'
+import json, sys
+
+paused, done = (json.load(open(p)) for p in sys.argv[1:3])
+stop, steps = int(sys.argv[3]), int(sys.argv[4])
+assert (paused["status"], paused["step"]) == ("paused", stop), paused
+assert (done["status"], done["step"]) == ("complete", steps), done
+assert done["final_checkpoint"] == "ckpt_final.pt", done
+assert done["run_id"] == paused["run_id"], "resume started a different run"
+print(f"  OK: run.json paused at {stop}, complete at {steps}, same run id")
+PY
 
 say "D  SIGTERM writes a LOADABLE checkpoint"
 # This is what turns a SLURM walltime kill into a resumable pause rather than a
@@ -140,8 +162,11 @@ say "D  SIGTERM writes a LOADABLE checkpoint"
 # 20-30 s on a slow laptop, and a fixed `sleep 12` would signal a process that
 # has not installed its handler yet. That looks exactly like a broken handler
 # (exit 143, no checkpoint) and sends you chasing the wrong bug.
-./run.sh pretrain --smoke --steps 100000 --corpus "$CORPUS" --out "$TMP/t" \
-  >"$TMP/t.log" 2>&1 &
+# ./run.sh directly, NOT the pretrain() helper: a backgrounded shell function
+# runs in a bash subshell, so $! is that subshell and the SIGTERM never reaches
+# Python, which is the very failure this check exists to catch.
+./run.sh pretrain --smoke "${NOCONS[@]}" --corpus "$CORPUS" --steps 100000 \
+  --out "$TMP/t" >"$TMP/t.log" 2>&1 &
 pid=$!
 for _ in $(seq 60); do
   grep -q '"step"' "$TMP/t.log" 2>/dev/null && break
@@ -161,14 +186,41 @@ grep -q 'received — checkpointing' "$TMP/t.log" || {
 # It must LOAD, not merely exist. os.replace is what makes the save atomic, and
 # this check is what proves os.replace is actually used: a truncated file passes
 # `test -f` and fails at hour 19.
-python - "$TMP/t/ckpt_last.pt" <<'PY'
-import sys
+python - "$TMP/t/ckpt_last.pt" "$TMP/t/run.json" <<'PY'
+import json, sys
 
 import torch
 
 ck = torch.load(sys.argv[1], map_location="cpu", weights_only=False)
 assert {"state", "opt", "sched", "np_rng", "torch_rng"} <= set(ck)
 print(f"  OK: post-SIGTERM checkpoint loads cleanly at step {ck['step']}")
+rec = json.load(open(sys.argv[2]))
+assert (rec["status"], rec["step"]) == ("paused", ck["step"]), rec
+print("  OK: run.json records the SIGTERM as a pause")
+PY
+
+say "E  a new allocation gets its OWN --max-hours"
+# Job 1 runs out its allowance and pauses. Job 2 resumes the same run with the
+# same allowance and must train on, not pause at once: --max-hours guards this
+# job's walltime, while the run's cumulative hours carry over in the checkpoint.
+# Checking the walltime against the cumulative clock made every replacement job
+# stop after a single step. 0.001 h is ~3.6 s: several smoke steps.
+ALLOW=(--steps 100000 --max-hours 0.001)
+pretrain "${ALLOW[@]}" --out "$TMP/a" >"$TMP/a1.log" 2>&1
+grep -q '\[walltime\]' "$TMP/a1.log" || { echo "job 1 did not hit its allowance"; exit 1; }
+first=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["step"])' "$TMP/a/run.json")
+pretrain "${ALLOW[@]}" --resume --out "$TMP/a" >"$TMP/a2.log" 2>&1
+grep -m1 "at step $first " "$TMP/a2.log" || { echo "job 2 did not report step $first"; exit 1; }
+python - "$TMP/a/run.json" "$first" <<'PY'
+import json, sys
+
+rec, first = json.load(open(sys.argv[1])), int(sys.argv[2])
+print(f"  job 1 paused at step {first}, job 2 at step {rec['step']} "
+      f"({rec['train_hours'] * 3600:.1f} s of training in total)")
+assert rec["status"] == "paused", rec
+assert rec["step"] > first + 2, (
+    "FAIL: the replacement job paused almost at once. --max-hours must be\n"
+    "   measured from this process's start, not from the run's first step.")
 PY
 
 printf '\n\033[1;32mSTAGE 6 GATE PASSED\033[0m\n'

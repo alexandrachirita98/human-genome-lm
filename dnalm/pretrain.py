@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage 1: masked-language-model pre-training. Checkpoints hourly, resumes.
+"""Stage 1: masked-language-model pre-training. Checkpoints every 30 min, resumes.
 
 Run:
   python -m dnalm.pretrain --steps 200 --smoke
@@ -13,6 +13,7 @@ import math
 import os
 import signal
 import time
+import uuid
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
 
@@ -41,8 +42,10 @@ class TrainConfig:
     log_every: int = 50
     val_every: int = 2_000
     val_batches: int = 20
-    ckpt_every_min: float = 60.0      # wall-clock, so it survives any speed
-    max_hours: float = 0.0            # >0: stop cleanly before the walltime
+    # Wall-clock, so it survives any speed. 30 min bounds what a sudden node
+    # loss costs a multi-allocation run (the spec's shared-storage cadence).
+    ckpt_every_min: float = 30.0
+    max_hours: float = 0.0            # >0: stop cleanly before THIS job's walltime
     stop_at: int = 0                  # >0: stop cleanly AT this step (resume test)
     use_conservation: bool = True     # the headline A/B
     # Which split validate() measures. "val" (chr21) for every real run; the
@@ -53,12 +56,46 @@ class TrainConfig:
     genome: GenomeConfig = field(default_factory=GenomeConfig)
 
 
+# What a checkpoint must hold to continue training, not merely to be scored.
+_CKPT_KEYS = {"state", "opt", "sched", "step", "np_rng", "torch_rng",
+              "train_cfg"}
+
+
+class ResumeError(RuntimeError):
+    """A requested resume cannot continue the run it was pointed at."""
+
+
+# Settings that belong to one allocation, not to the run: each Slurm job gets
+# its own walltime safety net, the resume gate interrupts with --stop-at, and
+# the checkpoint cadence never touches the trajectory. Every other field (steps, lr, warmup, model, data...) defines the run itself, and a
+# change to any of them would continue a different experiment, or a different
+# LR schedule, from the saved weights.
+ALLOCATION_FIELDS = {"max_hours", "stop_at", "ckpt_every_min"}
+
+
+def _flatten(d: dict, prefix: str = "") -> dict:
+    out = {}
+    for k, v in d.items():
+        if isinstance(v, dict):
+            out |= _flatten(v, f"{prefix}{k}.")
+        else:
+            out[f"{prefix}{k}"] = str(v)     # Path and str compare equal
+    return out
+
+
+def config_differences(saved: dict, current: dict) -> list[str]:
+    """`field: saved -> current` for every run-defining field that differs."""
+    a, b = _flatten(saved), _flatten(current)
+    return [f"{k}: {a.get(k, '<absent>')} -> {b.get(k, '<absent>')}"
+            for k in sorted(a.keys() | b.keys())
+            if k not in ALLOCATION_FIELDS and a.get(k) != b.get(k)]
+
+
 class Trainer:
     def __init__(self, cfg: TrainConfig, out: Path):
         self.cfg, self.out = cfg, Path(out)
-        self.out.mkdir(parents=True, exist_ok=True)
-        (self.out / "config.json").write_text(json.dumps(asdict(cfg), indent=2,
-                                                         default=str))
+        # Nothing is written into `out` until run(): a requested resume that
+        # fails must leave the previous allocation's run metadata untouched.
 
         self.dev = "cuda" if torch.cuda.is_available() else "cpu"
         print(f"device {self.dev}", flush=True)     # the line to grep for in logs
@@ -92,9 +129,20 @@ class Trainer:
         self.val_genome = Genome(val_cfg)
 
         self.step = 0
+        # One identity per run, carried by every checkpoint, so the run record
+        # and the workstation copies of a multi-job run can be told apart from
+        # a different run that happens to share an --out directory name.
+        self.run_id = uuid.uuid4().hex
+        self._train_hours = 0.0
+        self._resumed_step: int | None = None
         self.rng = np.random.default_rng(cfg.seed)
         self.trng = torch.Generator(device=self.dev).manual_seed(cfg.seed)
-        self.t0 = time.time()
+        # Two clocks. t0 is the RUN's cumulative clock: resume() moves it back
+        # by the checkpoint's elapsed time, so it spans allocations but not the
+        # queue gaps between them. alloc_t0 is THIS allocation's clock, the one
+        # --max-hours guards. Checking the walltime against t0 charged every
+        # earlier job to the replacement, which then paused after one step.
+        self.t0 = self.alloc_t0 = time.time()
         self._last_ckpt = time.time()
         self._stop = False
         # SIGTERM is what SLURM sends before SIGKILL. Catch it, checkpoint, exit
@@ -170,10 +218,12 @@ class Trainer:
                 "vs_random": val - LN4}          # negative = better than chance
 
     # ── checkpoints ──────────────────────────────────────────────────────────
-    def save(self, tag: str = "last") -> Path:
+    def save(self, tag: str = "last", status: str = "running") -> Path:
+        elapsed = time.time() - self.t0
+        self._train_hours = elapsed / 3600
         p = self.out / f"ckpt_{tag}.pt"
         tmp = p.with_suffix(".pt.tmp")
-        torch.save({
+        ck = {
             "cfg": asdict(self.cfg.model),
             "state": self.model.state_dict(),
             "opt": self.opt.state_dict(),
@@ -191,18 +241,42 @@ class Trainer:
             # different dropout masks and diverges from the step it resumed at.
             "cuda_rng": (torch.cuda.get_rng_state_all()
                          if torch.cuda.is_available() else None),
-            "elapsed": time.time() - self.t0,
+            "elapsed": elapsed,
+            "run_id": self.run_id,
+            "status": status,
             "train_cfg": asdict(self.cfg),
-        }, tmp)
-        os.replace(tmp, p)       # atomic: a kill mid-save can't corrupt ckpt
+        }
+        # Stage the whole file, force it to disk, then rename over the old one.
+        # os.replace alone is atomic in the namespace, but on shared storage a
+        # node lost right after it can publish a name whose data never reached
+        # the server; fsync first so the rename only ever exposes a complete
+        # file, and any failure before it leaves the previous ckpt in place.
+        with open(tmp, "wb") as f:
+            torch.save(ck, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, p)
         return p
 
     def resume(self, path: Path | None = None) -> bool:
         p = Path(path) if path else self.out / "ckpt_last.pt"
         if not p.exists():
-            print(f"no checkpoint at {p}, starting fresh", flush=True)
-            return False
-        ck = torch.load(p, map_location=self.dev, weights_only=False)
+            # Never fall back to a fresh start: a replacement job pointed at
+            # the wrong directory would quietly begin a different run.
+            raise ResumeError(f"cannot resume: no checkpoint at {p}")
+        try:
+            ck = torch.load(p, map_location=self.dev, weights_only=False)
+            missing = _CKPT_KEYS - set(ck)
+        except Exception as e:      # truncated, not a zip, unpicklable...
+            raise ResumeError(f"cannot resume: unusable checkpoint {p}: {e}") from e
+        if missing:
+            raise ResumeError(f"cannot resume: unusable checkpoint {p}: "
+                              f"missing {sorted(missing)}")
+        diff = config_differences(ck["train_cfg"], asdict(self.cfg))
+        if diff:
+            raise ResumeError(
+                f"cannot resume: {p} was trained with a different "
+                f"configuration: " + "; ".join(diff))
         self.model.load_state_dict(ck["state"])
         self.opt.load_state_dict(ck["opt"])
         self.sched.load_state_dict(ck["sched"])
@@ -230,12 +304,23 @@ class Trainer:
                       f"bit-exactly", flush=True)
                 torch.cuda.set_rng_state(states[0], 0)
         self.t0 = time.time() - ck.get("elapsed", 0.0)
+        # Checkpoints written before run ids existed keep the fresh id drawn in
+        # __init__, which every later checkpoint of this run then carries.
+        self.run_id = ck.get("run_id") or self.run_id
+        self._train_hours = ck.get("elapsed", 0.0) / 3600
+        self._resumed_step = self.step
         print(f"✓ resumed from {p} at step {self.step} "
               f"({ck.get('elapsed', 0) / 3600:.2f}h elapsed)", flush=True)
         return True
 
     # ── the loop ─────────────────────────────────────────────────────────────
     def run(self) -> None:
+        self.out.mkdir(parents=True, exist_ok=True)
+        (self.out / "config.json").write_text(json.dumps(asdict(self.cfg),
+                                                         indent=2, default=str))
+        self._write_record("running")
+        if self._resumed_step is not None:
+            self._truncate_metrics(self._resumed_step)
         log = (self.out / "metrics.jsonl").open("a")
         window, tic = [], time.time()
 
@@ -272,7 +357,8 @@ class Trainer:
                 self._last_ckpt = time.time()
                 print(f"[ckpt] step {self.step}", flush=True)
 
-            if self.cfg.max_hours and (time.time() - self.t0) / 3600 >= self.cfg.max_hours:
+            if (self.cfg.max_hours and
+                    (time.time() - self.alloc_t0) / 3600 >= self.cfg.max_hours):
                 print("[walltime] budget reached, stopping cleanly", flush=True)
                 break
 
@@ -284,12 +370,56 @@ class Trainer:
                       flush=True)
                 break
 
-        self.save("last")
-        self.save("final" if self.step >= self.cfg.steps else f"step{self.step}")
+        # A pause (walltime, SIGTERM, --stop-at) and a completed schedule look
+        # the same from the step count alone when --steps is unknown to the
+        # reader, so the outcome is written down explicitly.
+        outcome = "complete" if self.step >= self.cfg.steps else "paused"
+        self.save("last", outcome)
+        self.save("final" if outcome == "complete" else f"step{self.step}",
+                  outcome)
+        self._write_record(outcome)
         v = self.validate()
-        print(json.dumps({"done": True, "step": self.step, **v}), flush=True)
-        log.write(json.dumps({"done": True, "step": self.step, **v}) + "\n")
+        end = {"done": True, "outcome": outcome, "step": self.step,
+               "train_hours": self._train_hours, **v}
+        print(json.dumps(end), flush=True)
+        log.write(json.dumps(end) + "\n")
         log.close()
+
+    def _truncate_metrics(self, step: int) -> None:
+        """Drop records past the restored step. After an abrupt stop the log
+        runs ahead of the newest surviving checkpoint, and the steps between
+        are about to be retrained along a different trajectory; keeping both
+        would give the learning curve two values for the same step."""
+        p = self.out / "metrics.jsonl"
+        if not p.exists():
+            return
+        lines = p.read_text().splitlines()
+        keep = [l for l in lines if l.strip()
+                and json.loads(l).get("step", 0) <= step]
+        if len(keep) < len(lines):
+            print(f"[resume] dropped {len(lines) - len(keep)} metrics records "
+                  f"past step {step}", flush=True)
+            _write_atomic(p, "".join(l + "\n" for l in keep))
+
+    def _write_record(self, status: str) -> None:
+        """run.json: what the run is and where it stands, for the operator
+        deciding whether to resubmit and for the backup of the checkpoint."""
+        _write_atomic(self.out / "run.json", json.dumps({
+            "run_id": self.run_id,
+            "status": status,             # running | paused | complete
+            "step": self.step,
+            "steps": self.cfg.steps,
+            "train_hours": self._train_hours,
+            "checkpoint": "ckpt_last.pt",
+            "final_checkpoint": "ckpt_final.pt" if status == "complete" else None,
+        }, indent=2) + "\n")
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
 
 def _load_train_config(path: str | Path) -> TrainConfig:
     """TrainConfig from JSON, rebuilding the nested dataclasses by hand.
@@ -314,7 +444,7 @@ def train_config_from_dict(raw: dict) -> TrainConfig:
         raw["genome"] = GenomeConfig(**g)
     return TrainConfig(**raw)
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="runs/dev")
     ap.add_argument("--config", help="JSON overriding any TrainConfig field")
@@ -341,7 +471,7 @@ def main() -> None:
     ap.add_argument("--resume", nargs="?", const="auto", default=None)
     ap.add_argument("--smoke", action="store_true",
                     help="tiny model, 50 steps, chr21/22 only")
-    args = ap.parse_args()
+    args = ap.parse_args(argv)
 
     cfg = _load_train_config(args.config) if args.config else TrainConfig()
 
@@ -401,7 +531,10 @@ def main() -> None:
 
     t = Trainer(cfg, Path(args.out))
     if args.resume:
-        t.resume(None if args.resume == "auto" else Path(args.resume))
+        try:
+            t.resume(None if args.resume == "auto" else Path(args.resume))
+        except ResumeError as e:
+            raise SystemExit(f"ERROR: {e}") from None
     t.run()
 
 

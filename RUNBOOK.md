@@ -128,6 +128,10 @@ Experiments are defined in `dnalm/experiments.py`
 `experiment.sh` keeps the original 50,580-step target, derived from 5.62 steps/s so the cosine LR
 schedule completes, and resumes from `runs/exp-$EXP/ckpt_last.pt` when one
 exists. Resubmitting the same command continues a killed run.
+Each job gets its own `--max-hours` allowance, measured from that job's start;
+`train_hours` in `run.json` is the run's cumulative training time. A resume
+fails before training if the checkpoint is missing, unreadable, or was trained
+with different run settings (anything except `--max-hours` and `--stop-at`).
 The context-4kb command gives the longer-window run extra time to reach that
 step target. Checkpoints stay under `runs/`; zero-shot reports for public models
 go to `results/zeroshot/` and frozen Caduceus reports go to `results/finetune/`.
@@ -145,7 +149,8 @@ window 1024, batch 32, 32.5M parameters, on an A100-PCIE-40GB.
 | Plot results | `python scripts/plot_results.py --results-dir results --out results/plots [--pdf]` |
 | Throughput and genome passes from logs | `python scripts/throughput.py runs/pilot-*` |
 | Profile training steps | `python scripts/profile_step.py --corpus data/corpus_smoke --smoke` |
-| Resume a stopped run | `./run.sh pretrain --out runs/<name> --resume` |
+| Resume a stopped run (same flags as the first job; `--max-hours` may change) | `./run.sh pretrain <same flags> --out runs/<name> --resume` |
+| Check whether a run paused or completed | `cat runs/<name>/run.json` (`status`, `step`, `train_hours`, `final_checkpoint`) |
 | Watch a cluster job | `squeue -u $USER`, then `tail -f logs/dnalm-exp-<jobid>.out` |
 
 ## Verified UPB runs
