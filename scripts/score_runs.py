@@ -29,6 +29,10 @@ from dnalm.encoders import load_encoder, parse_spec                    # noqa: E
 from dnalm.variants import load                                        # noqa: E402
 
 GENOME_BP = 3.088e9
+# Val losses re-measured on 1,024-letter windows (scripts/revalidate.py). A run
+# logs val on its own training window, so context-4kb's log (4,096) is not on
+# the same ruler as the other arms; when a run is listed here, this wins.
+REVALIDATED = Path("results/revalidate_1024.json")
 
 
 def final_val(run: Path) -> dict:
@@ -41,6 +45,10 @@ def final_val(run: Path) -> dict:
     recs = [json.loads(l) for l in (run / "metrics.jsonl").read_text().splitlines()
             if l.strip()]
     vals = [r for r in recs if "val_loss" in r]
+    if REVALIDATED.exists():
+        rescored = {r["run"]: r for r in json.loads(REVALIDATED.read_text())}
+        if run.name in rescored:
+            vals = [rescored[run.name]]
     tput = [r for r in recs if "steps_per_sec" in r]
     t = tput[len(tput) // 2:] or tput
     hours = max((r.get("hours", 0) for r in recs), default=0.0)
