@@ -39,18 +39,26 @@ FLAGS=$(python -m dnalm.experiments flags "$EXP")
 HOURS=$(python -m dnalm.experiments hours "$EXP")
 
 # The LR schedule is a cosine over --steps, so --steps must be REACHABLE or the
-# run never anneals and trains at constant peak LR. The pilot measured 5.62
-# steps/s for this config, so 2.5h is ~50,600 steps. --max-hours stays as the
-# safety net that makes a walltime kill a clean pause.
+# run never anneals and trains at constant peak LR. 5.62 steps/s is what the
+# OLD code ran at, so this gives 50,580 steps: the budget the first five arms
+# trained on. It stays fixed on purpose. The code is faster now (8.35 steps/s
+# at window 1024, 5.65 at 4096, results/profile_a100_326666_flash.log), and
+# deriving --steps from the new speed would give new arms more steps than the
+# old ones, so the arms would no longer be comparable.
 STEPS=$(python -c "print(int(5.62 * $HOURS * 3600))")
+# --max-hours is only the safety net that makes a walltime kill a clean pause.
+# MAX_HOURS widens it for an arm whose 50,580 steps land close to $HOURS
+# (context-4kb: ~2.49 h), so a slow start cannot cut the cosine short. It must
+# stay under the 03:30 SBATCH --time above.
+MAX_HOURS="${MAX_HOURS:-$HOURS}"
 
 echo "=============================================="
 echo "experiment  $EXP"
 echo "flags       $FLAGS"
-echo "hours       $HOURS"
+echo "hours       $HOURS   (max-hours $MAX_HOURS)"
 echo "steps       $STEPS   (reachable, so the cosine completes)"
 echo "node        $(hostname)   job $SLURM_JOB_ID"
-echo "git         $(git rev-parse --short HEAD)"
+echo "git         $(git rev-parse --short HEAD 2>/dev/null || echo unavailable)"
 echo "=============================================="
 
 python -c "import torch; assert torch.cuda.is_available(), 'NO GPU'"
@@ -72,6 +80,6 @@ exec python -m dnalm.pretrain \
   --out "$OUT" \
   --corpus data/corpus \
   --layers 10 --hidden 512 --batch-size 32 \
-  --steps "$STEPS" --max-hours "$HOURS" \
+  --steps "$STEPS" --max-hours "$MAX_HOURS" \
   --seed "${SEED:-1}" \
   $FLAGS $RESUME

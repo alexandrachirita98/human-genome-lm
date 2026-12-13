@@ -105,3 +105,20 @@ therefore computes a reachable `--steps` from the measured 5.62 steps/s
 (2.5h = 50,580 steps) and keeps `--max-hours` only as the clean-pause net.
 `pretrain.py` now prints a WARNING when `--steps` is unreachable inside
 `--max-hours`, so this cannot pass unnoticed again.
+
+## 13 December A100 profiling and the 4 kb run
+
+Flash Attention profiling reached 8.35 steps/s at 1,024 letters (batch 32,
+conservation on) and 5.65 steps/s at 4,096 letters (batch 8, conservation off).
+Both configurations process 32,768 letters per step. These are short profiler
+measurements from job 326666, with the earlier profile from job 326569 kept
+alongside it.
+
+The context-4kb production run kept the original 50,580-step target for
+comparison with the other arms. It reached that target in 2:31:27 of Slurm
+wall time using a 3-hour trainer limit. It scored 0.491 AUROC and 0.104 AUPRC
+with the standard 1,024-letter evaluation window.
+
+Sources: [Flash Attention profile](profile_a100_326666_flash.log),
+[earlier profile](profile_a100_326569.log), [training config](experiment/context-4kb/config.json),
+and [zero-shot metrics](zeroshot/context-4kb.json).

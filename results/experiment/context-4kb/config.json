@@ -1,0 +1,48 @@
+{
+  "steps": 50580,
+  "batch_size": 8,
+  "lr": 0.0001,
+  "weight_decay": 0.01,
+  "warmup": 2000,
+  "grad_clip": 1.0,
+  "mask_prob": 0.15,
+  "accum": 1,
+  "bf16": true,
+  "seed": 1,
+  "log_every": 50,
+  "val_every": 2000,
+  "val_batches": 20,
+  "ckpt_every_min": 60.0,
+  "max_hours": 3.0,
+  "stop_at": 0,
+  "use_conservation": false,
+  "val_split": "val",
+  "model": {
+    "vocab_size": 11,
+    "hidden": 512,
+    "layers": 10,
+    "heads": 8,
+    "ffn": 2048,
+    "max_len": 4096,
+    "dropout": 0.1
+  },
+  "genome": {
+    "corpus": "data/corpus",
+    "window": 4096,
+    "split": "train",
+    "max_n_frac": 0.05,
+    "rc_augment": true,
+    "sampling": "uniform",
+    "conserved_frac": 0.95,
+    "conserved_index": "data/corpus/conserved_windows.npz",
+    "conservation": {
+      "phylop": "data/raw/phyloP.bw",
+      "phastcons": "data/raw/phastCons.bw",
+      "repeat_weight": 0.1,
+      "phylop_floor": 1.0,
+      "phastcons_eps": 0.1,
+      "smooth_bp": 7,
+      "enabled": true
+    }
+  }
+}
