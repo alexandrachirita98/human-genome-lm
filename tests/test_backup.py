@@ -20,10 +20,11 @@ REPO = Path(__file__).resolve().parents[1]
 HOUR = 3600.0
 
 
-def write_ckpt(run: Path, step: int, elapsed_h: float, steps: int = 1000) -> None:
+def write_ckpt(run: Path, step: int, elapsed_h: float, steps: int = 1000,
+               status: str = "running") -> None:
     """A checkpoint with the keys pretrain.Trainer.save writes that backup reads."""
     run.mkdir(parents=True, exist_ok=True)
-    torch.save({"step": step, "elapsed": elapsed_h * HOUR,
+    torch.save({"step": step, "elapsed": elapsed_h * HOUR, "status": status,
                 "state": {"w": torch.full((4,), float(step))},
                 "train_cfg": {"steps": steps, "stop_at": 0,
                               "genome": {"corpus": "data/corpus"}}},
@@ -84,6 +85,19 @@ def test_clean_pause_is_copied_early_with_force(tmp_path):
     write_ckpt(run, step=150, elapsed_h=1.5)
 
     assert push(run, dest, force=True).published
+    assert backup.recovery_point(dest).step == 150
+
+
+def test_clean_pause_is_copied_without_force(tmp_path):
+    run, dest = tmp_path / "run", tmp_path / "ws"
+    write_ckpt(run, step=100, elapsed_h=1.0)
+    push(run, dest)
+    write_ckpt(run, step=130, elapsed_h=1.2)         # a periodic checkpoint
+    assert not push(run, dest).published
+
+    write_ckpt(run, step=150, elapsed_h=1.5, status="paused")
+
+    assert push(run, dest).published
     assert backup.recovery_point(dest).step == 150
 
 

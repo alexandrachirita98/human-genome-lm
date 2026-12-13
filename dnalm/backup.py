@@ -9,7 +9,7 @@ written on either side.
 
 Run (on the workstation, e.g. from cron every 2 h of wall clock):
   python -m dnalm.backup push    --run '<cluster-alias>:<repo>/runs/main' --dest "$DNALM_BACKUP_DIR/main"
-  python -m dnalm.backup push    ... --force       # after a clean pause
+  python -m dnalm.backup push    ... --force       # copy now, whatever is due
   python -m dnalm.backup status  --dest "$DNALM_BACKUP_DIR/main"
   python -m dnalm.backup restore --dest "$DNALM_BACKUP_DIR/main" --out runs/main-restored --corpus data/corpus
 
@@ -148,11 +148,11 @@ def push(transport, run: str, dest: Path, *, every_hours: float = 2.0,
          force: bool = False, corpus_index: str | None = None) -> PushResult:
     """Copy the run's shared checkpoint if a copy is due, verify, publish.
 
-    Due: the first copy, `every_hours` of training since the last copy, the
-    completed schedule, or `force` (a clean pause). Raises TransferError on
-    any failed or unverifiable transfer, after removing only its own staging
-    directory: published copies and recovery_point.json are never touched
-    until the new copy has been verified and renamed into place.
+    Due: the first copy, `every_hours` of training since the last copy, a
+    checkpoint saved at a clean pause or completion, or `force`. Raises
+    TransferError on any failed or unverifiable transfer, after removing only
+    its own staging directory: published copies and recovery_point.json are
+    never touched until the new copy has been verified and renamed into place.
     """
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
@@ -178,13 +178,19 @@ def push(transport, run: str, dest: Path, *, every_hours: float = 2.0,
         try:
             ck = torch.load(staging / CKPT, map_location="cpu", weights_only=False)
             step, elapsed, train_cfg = ck["step"], ck.get("elapsed", 0.0), ck["train_cfg"]
+            status = ck.get("status", "running")
         except Exception as e:                # noqa: BLE001  any unreadable copy
             raise TransferError(f"copied checkpoint does not load: {e}") from e
 
         if last and step <= last.step:
             return PushResult(False, f"step {step} is not newer than the "
                                      f"copy at step {last.step}", last)
-        done = step >= train_cfg.get("steps", float("inf"))
+        # A clean pause or completion is due at once (spec: copy after a clean
+        # pause). The status is read from the checkpoint itself, the same
+        # value pretrain writes to run.json at that save, so it always
+        # describes the file being copied, never a later job's "running".
+        done = (status in ("paused", "complete")
+                or step >= train_cfg.get("steps", float("inf")))
         if last and not (force or done or
                          elapsed - last.elapsed_hours * 3600 >= every_hours * 3600):
             return PushResult(False, f"not due: {(elapsed / 3600 - last.elapsed_hours):.2f} h "
@@ -309,7 +315,7 @@ def main() -> None:
     p.add_argument("--every-hours", type=float, default=2.0,
                    help="hours of TRAINING between copies")
     p.add_argument("--force", action="store_true",
-                   help="copy now: after a clean pause")
+                   help="copy now even if not due (a clean pause is due on its own)")
     p.add_argument("--corpus-index", help="[host:]path of the corpus index.json "
                    "if not <repo>/<train_cfg corpus>/index.json")
 

@@ -1,0 +1,12 @@
+{
+  "steps": 20000,
+  "batch_size": 16,
+  "warmup": 100,
+  "log_every": 200,
+  "val_every": 5000,
+  "val_batches": 2,
+  "ckpt_every_min": 1.0,
+  "use_conservation": false,
+  "model": {"hidden": 128, "layers": 2, "heads": 4, "ffn": 256, "max_len": 512},
+  "genome": {"corpus": "data/corpus", "window": 256}
+}
