@@ -50,7 +50,7 @@ else
 fi
 
 stage "8  evaluate + finetune"
-soft pytest tests/test_evaluate.py tests/test_finetune.py -q
+soft pytest tests/test_evaluate.py tests/test_finetune.py tests/test_caduceus.py -q
 
 echo
 if (( fail )); then

@@ -147,3 +147,21 @@ def weighted_mlm_loss(logits: torch.Tensor, targets: torch.Tensor,
     # Weighted MEAN, not weighted sum: the loss stays comparable in magnitude to
     # the unweighted arm, so ln(4) = 1.386 still means "random guessing".
     return (per_pos[keep] * w).sum() / w.sum().clamp_min(1e-8)
+
+def set_trainable(self, mode: str) -> None:
+    if mode == "full":
+        for p in self.parameters():
+            p.requires_grad = True
+        return
+    for p in self.parameters():
+        p.requires_grad = False
+    if mode == "frozen":
+        return
+    if mode == "adapter":
+        for blk in self.encoder.layers[-2:]:
+            for p in blk.parameters():
+                p.requires_grad = True
+        for p in self.norm.parameters():
+            p.requires_grad = True
+        return
+    raise ValueError(f"Unknown trainability mode: {mode!r}")

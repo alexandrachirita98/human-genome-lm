@@ -107,7 +107,8 @@ def test_make_pairs_differs_in_exactly_one_position():
     alt = "ACGT"[("ACGT".index(base) + 1) % 4]
     v = pd.DataFrame([{"chrom": "chr22", "pos": pos0 + 1, "ref": base,
                        "alt": alt, "label": 1}])
-    ref, altx, y = make_pairs(g, v, window=128)
+    ref, altx, y, keep = make_pairs(g, v, window=128)
+    assert keep.tolist() == [True]
     diff = np.flatnonzero(ref[0] != altx[0])
     assert diff.tolist() == [64], diff
     assert altx[0, 64] == "ACGT".index(alt)

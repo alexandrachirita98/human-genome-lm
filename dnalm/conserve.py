@@ -42,23 +42,58 @@ class ConservationWeights:
     def __init__(self, cfg: ConservationConfig | None = None):
         self.cfg = cfg or ConservationConfig()
         self._bw: dict[str, object] | None = None
+        self._chrom_lens: dict[str, dict[str, int]] = {}
+        self._backend: str | None = None
 
     def _handles(self):
         if self._bw is None:
-            import pyBigWig
-            self._bw = {
-                "phylop": pyBigWig.open(str(self.cfg.phylop)),
-                "phastcons": pyBigWig.open(str(self.cfg.phastcons)),
-            }
+            for p in (self.cfg.phylop, self.cfg.phastcons):
+                if not Path(p).exists():
+                    raise FileNotFoundError(f"Missing conservation track: {p}")
+            try:
+                import pyBigWig
+                self._backend = "pybigwig"
+                self._bw = {
+                    "phylop": pyBigWig.open(str(self.cfg.phylop)),
+                    "phastcons": pyBigWig.open(str(self.cfg.phastcons)),
+                }
+            except ImportError:
+                import oxbow as ox
+                self._backend = "oxbow"
+                self._bw = {
+                    "phylop": ox.from_bigwig(str(self.cfg.phylop)),
+                    "phastcons": ox.from_bigwig(str(self.cfg.phastcons)),
+                }
+                for key, handle in self._bw.items():
+                    cs = handle.chrom_sizes
+                    self._chrom_lens[key] = cs if isinstance(cs, dict) else dict(cs)
         return self._bw
 
     def _track(self, name: str, chrom: str, start: int, end: int) -> np.ndarray:
         bw = self._handles()[name]
-        try:
-            vals = bw.values(chrom, start, end, numpy=True)
-        except RuntimeError:          # interval off the end of the chromosome
-            return np.zeros(end - start, dtype=np.float32)
-        return np.nan_to_num(np.asarray(vals, dtype=np.float32), nan=0.0)
+        if self._backend == "pybigwig":
+            try:
+                vals = bw.values(chrom, start, end, numpy=True)
+            except RuntimeError:          # interval off the end of the chromosome
+                return np.zeros(end - start, dtype=np.float32)
+            return np.nan_to_num(np.asarray(vals, dtype=np.float32), nan=0.0)
+
+        # oxbow backend: mirror pyBigWig's exact off-chromosome RuntimeError -> zeros behavior
+        n = end - start
+        clen = self._chrom_lens[name].get(chrom)
+        if clen is None or start < 0 or end > clen or n <= 0:
+            return np.zeros(max(0, n), dtype=np.float32)
+
+        df = bw.regions(f"{chrom}:{start + 1}-{end}").to_pandas()
+        out = np.zeros(n, dtype=np.float32)
+        if not df.empty:
+            s = np.maximum(df["start"].to_numpy(), start) - start
+            e = np.minimum(df["end"].to_numpy(), end) - start
+            v = np.nan_to_num(df["value"].to_numpy(), nan=0.0).astype(np.float32)
+            for si, ei, vi in zip(s, e, v):
+                if ei > si:
+                    out[si:ei] = vi
+        return out
 
     def phylop(self, chrom: str, start: int, end: int) -> np.ndarray:
         """Raw phyloP. Also used directly as a baseline column in evaluate.py."""
