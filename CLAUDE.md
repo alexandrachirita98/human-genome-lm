@@ -36,7 +36,7 @@ No linter or formatter is configured. The `train` and `dev` extras in `pyproject
 1. `build_corpus.py` turns the hg38 FASTA into per-chromosome memmaps plus `index.json` under `data/corpus/`.
 2. `conserve.py` turns phyloP/phastCons 470-way bigWigs into per-position loss weights: `(repeat_weight if repeat else 1) x max(phyloP, 1) x (phastCons_7bp + 0.1)`. `repeat_weight` (default 0.1) is a deliberate experiment knob.
 3. `genome.Genome` samples windows (length-proportional, or from the conserved-window index with `--sampling conserved`) and returns `(tokens, weights)`.
-4. `pretrain.py` trains the MLM (`TrainConfig`/`ModelConfig`; `--config` JSON overrides any field). Writes `metrics.jsonl` and `ckpt_last.pt` to `--out`, checkpoints on wall-clock time, and resumes with `--resume`.
+4. `pretrain.py` trains the MLM (`TrainConfig`/`ModelConfig`; `--config` JSON overrides any field). Writes `metrics.jsonl`, `ckpt_last.pt` and the run record `run.json` (`running`/`paused`/`complete`, cumulative `train_hours`) to `--out`, checkpoints every 30 min of wall-clock time, and resumes with `--resume`. A resume refuses a missing, unreadable or differently configured checkpoint before writing anything; `--max-hours` is per job, not per run.
 5. `evaluate.zero_shot_llr` scores each variant as `-(log p(alt) - log p(ref))` at the variant position; `phylop_baseline` is the reference to beat. Metrics are AUROC/AUPRC with bootstrap CIs per stratum, and `pos_rate` must be reported next to AUPRC.
 6. `finetune.py` (stage 2): the encoder runs on ref and alt, mean-pools around the variant, concatenates `[ref; alt]` and feeds an MLP head. Arms differ only in body weights (`random` / public `caduceus`, `ntv2` / our `dnalm`). Modes are `frozen`, `adapter` and `full`.
 
