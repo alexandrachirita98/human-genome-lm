@@ -51,8 +51,18 @@ def test_dnalm_needs_a_checkpoint():
 def test_random_is_seeded():
     a = load_encoder("random", window=128, seed=3)
     b = load_encoder("random", window=128, seed=3)
-    assert a.cfg.max_len == 128
     assert all((p == q).all() for p, q in zip(a.parameters(), b.parameters()))
+
+
+def test_random_matches_the_main_run_encoder():
+    """The random control is the main run's body before training: the
+    pilot-selected 10 x 512 model at a 1,024-base window, 32.5M parameters
+    (results/pilot_decision.md). Pretraining keeps a 2,048-row position table
+    at that window, so a table sized to the window would be a smaller model."""
+    body = load_encoder("random", window=1024, seed=1)
+    assert (body.cfg.layers, body.cfg.hidden) == (10, 512)
+    # params_millions() is the closed form the pilot table reports.
+    assert round(body.cfg.params_millions(), 1) == 32.5
 
 
 @pytest.mark.parametrize("name,cls", [("caduceus", CaduceusEncoder),

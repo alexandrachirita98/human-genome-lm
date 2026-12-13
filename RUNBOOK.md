@@ -111,6 +111,7 @@ EXP=conservation sbatch jobs/experiment.sh
 EXP=context-4kb MAX_HOURS=3.0 sbatch jobs/experiment.sh
 sbatch jobs/zeroshot_pretrained.sh
 sbatch jobs/finetune_caduceus.sh
+sbatch jobs/finetune_random.sh            # random-init control, one task per seed
 ```
 
 Experiments are defined in `dnalm/experiments.py`
