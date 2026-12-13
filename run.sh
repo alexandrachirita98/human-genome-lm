@@ -9,13 +9,14 @@
 #   ./run.sh pretrain [args...]     stage-1 pre-training
 #   ./run.sh zeroshot CKPT|ENCODER  zero-shot LLR: a .pt file, or caduceus, ntv2=HF_ID, ...
 #   ./run.sh finetune ARM [args]    stage-2 fine-tuning
+#   ./run.sh backup push|status|restore  workstation checkpoint copies
 set -euo pipefail
 cd "$(dirname "$0")"
 
 [[ -n "${VIRTUAL_ENV:-}" || -n "${CONDA_PREFIX:-}" ]] || \
   echo "WARNING: no venv active: did you 'source .venv/bin/activate'?" >&2
 
-cmd="${1:?usage: ./run.sh <corpus|conserved-index|variants|gates|pretrain|zeroshot|finetune>}"
+cmd="${1:?usage: ./run.sh <corpus|conserved-index|variants|gates|pretrain|zeroshot|finetune|backup>}"
 shift || true
 
 case "$cmd" in
@@ -30,6 +31,7 @@ case "$cmd" in
   # catches exactly this.
   pretrain)         exec python -m dnalm.pretrain "$@" ;;
   finetune)         exec python -m dnalm.finetune --arm "$@" ;;
+  backup)           python -m dnalm.backup "$@" ;;
   zeroshot)
     ck="${1:?usage: ./run.sh zeroshot CHECKPOINT.pt|ENCODER[=CHECKPOINT] [split]}"; shift
     python - "$ck" "$@" <<'PY'
