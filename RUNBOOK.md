@@ -202,6 +202,43 @@ and a `--corpus` whose `index.json` differs from the recorded one. It clears
 `stop_at`, which is specific to one invocation, and keeps the target steps
 and LR schedule.
 
+### Manual handoff between allocations
+
+The main run continues across jobs by hand: no automatic requeue. One writer
+per run directory, and the same config every time. Each handoff:
+
+1. **Confirm the old job has stopped.** `squeue -u $USER` no longer lists it
+   and `sacct -j <old-id> -o JobID,State,Elapsed,ExitCode` shows a final
+   state. Never submit while the old job may still write the run directory.
+2. **Identify the recovery step.** `cat runs/<name>/run.json`:
+   - `paused` or `complete`: the job saved on its way out; `step` is the
+     recovery step.
+   - `running`: the job died abruptly (node loss, `SIGKILL`, out of memory).
+     The recovery step is the newest periodic checkpoint, the last
+     `[ckpt] step N` line in `logs/<job>.out`. Up to 30 minutes since then
+     are retrained. A leftover `ckpt_last.pt.tmp` is an interrupted save;
+     resume ignores it and the next save overwrites it.
+   - `complete` ends the run: `ckpt_final.pt` is the final model. Do not
+     resubmit.
+3. **Copy it to the workstation** (on the workstation): `./run.sh backup push`.
+   A checkpoint saved at a clean pause or completion is copied at once; after
+   an abrupt stop, `--force` copies the periodic checkpoint. Note the
+   `recovery_point.json` step and time as the last verified workstation
+   recovery point.
+4. **Check the live walltime cap** (`sacctmgr -nP show assoc user=$USER
+   format=maxwall`) and set the job's `--time` and `--max-hours` below it,
+   leaving time for the final checkpoint and validation.
+5. **Resubmit the same command with `--resume`.** In the new log, confirm
+   `✓ resumed from runs/<name>/ckpt_last.pt at step N` with N equal to the
+   step from step 2, then a `[ckpt]` or loss line past N. After an abrupt
+   stop, `[resume] dropped K metrics records past step N` is expected.
+
+If shared storage has lost the run directory, restore the workstation copy
+into a clean directory on the cluster instead (table above), copying the
+backup directory to the cluster first if the restore runs there, then resume
+from that directory. `jobs/recovery_drill.sh` exercises every path above in
+minutes; the last drill is recorded in `results/recovery_drill.md`.
+
 ## Verified UPB runs
 
 | Slurm job | Stage | Partition | Elapsed |
@@ -212,6 +249,7 @@ and LR schedule.
 | 326902 | Public checkpoint zero-shot scoring | `ucsx` | 00:24:00 |
 | 326913 | context-4kb zero-shot scoring | `ucsx` | 00:09:03 |
 | 326747 | Frozen Caduceus, full ClinVar labels, 5 epochs × 3 seeds | `ucsx` | 02:31:43 |
+| 327101, 327102, 327104, 327106 | Recovery drill: pause, resume, restore, resume after `SIGKILL` | `dgxa100` | 00:01:25, 00:01:55, 00:00:22, 00:01:18 |
 
 These jobs completed with exit code `0:0`. The context-4kb training config
 and metrics are in `results/experiment/context-4kb/`. The fine-tuning runtime
