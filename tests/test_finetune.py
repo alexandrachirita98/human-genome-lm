@@ -251,3 +251,30 @@ def test_changed_run_does_not_reuse_previous_seeds(fx, monkeypatch, change):
     trained.clear()
     ft.main(_argv(fx, *extra))
     assert trained == [1], f"changed {change} but reused the old seed"
+
+
+# ── random-initialization control (ticket 04) ───────────────────────────────
+
+def test_frozen_random_arm_is_the_frozen_protocol_on_untrained_weights(fx, tmp_path):
+    """The random control must differ from the other frozen arms only in its
+    weights. So seed s of the random arm equals the frozen dnalm arm run on a
+    checkpoint holding seed s's untrained body: same embeddings (eval mode,
+    reverse-complement averaged), same head training, same metrics."""
+    from dnalm.encoders import load_encoder
+
+    ckpt = tmp_path / "untrained_seed1.pt"
+    load_encoder("random", window=WIN, seed=1).save(ckpt)
+
+    def overall(arm: str, *extra: str) -> dict:
+        out = tmp_path / f"out_{arm}"
+        argv = _argv({**fx, "out": out}, "--seeds", "1", *extra)
+        argv[argv.index("--arm") + 1] = arm
+        ft.main(argv)
+        (p,) = out.glob("*.json")
+        (row,) = [r for r in _json.loads(p.read_text()) if r["stratum"] == "all"]
+        return row
+
+    trained = overall("dnalm", "--checkpoint", str(ckpt))
+    rand = overall("random")
+    assert rand["arm"] == "random"
+    assert (rand["auroc"], rand["auprc"]) == (trained["auroc"], trained["auprc"])

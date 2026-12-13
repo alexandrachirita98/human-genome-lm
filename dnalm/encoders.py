@@ -54,8 +54,13 @@ def load_encoder(name: str, checkpoint: str | None = None, *,
 # ── one loader per encoder; imports stay lazy so HF code loads only when used ──
 def _random(checkpoint, window, seed):
     from .model import DnaLM, ModelConfig
+    # The main run's untrained body. pretrain.py grows the position table to
+    # the window but never shrinks it below the default, so the same rule here
+    # keeps the control at the main run's 32.5M parameters, not 32.0M.
+    cfg = ModelConfig()
+    cfg.max_len = max(cfg.max_len, window or 0)
     torch.manual_seed(seed)
-    return DnaLM(ModelConfig(max_len=window) if window else ModelConfig())
+    return DnaLM(cfg)
 
 
 def _dnalm(checkpoint, window, seed):

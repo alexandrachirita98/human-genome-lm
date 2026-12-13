@@ -615,9 +615,44 @@ def main(argv: list[str] | None = None) -> None:
         else None
     )
 
+    def pool_frozen(body_seed: int) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
+        """Pooled [ref, alt] embeddings of every split from one frozen body."""
+        body = load_encoder(args.arm, args.checkpoint, window=args.window, seed=body_seed)
+        clf = VariantClassifier(body, cfg).to(device)
+        cache = {
+            "train": _extract_pooled_cache(
+                clf, full_train_pairs[0], full_train_pairs[1],
+                extract_bs, device, amp, split_name="train",
+            ),
+            "test": _extract_pooled_cache(
+                clf, Tr, Ta, extract_bs, device, amp, split_name="test",
+            ),
+        }
+        if val_pairs is not None:
+            cache["val"] = _extract_pooled_cache(
+                clf, val_pairs[0], val_pairs[1],
+                extract_bs, device, amp, split_name="val",
+            )
+        for name, _, (Er, Ea) in extra_sets:
+            cache[f"extra:{name}"] = _extract_pooled_cache(
+                clf, Er, Ea, extract_bs, device, amp, split_name=name,
+            )
+        del clf, body
+        gc.collect()
+        if device == "cuda":
+            torch.cuda.empty_cache()
+        return cache
+
+    # A frozen body is a fixed feature extractor, so every frozen arm trains
+    # its head on pooled embeddings taken once in eval mode. The random body
+    # is a different extractor per seed: it is pooled per seed, not skipped.
+    # Before ticket 04 it bypassed this path and trained through a body left
+    # in train mode (dropout on, single-strand augmentation), so the random
+    # control differed from Caduceus in more than its weights.
+    use_frozen_cache = cfg.mode == "frozen" and args.label_frac >= 1.0
+    per_seed_body = use_frozen_cache and canonical(args.arm) == "random"
     frozen_cache: dict[str, tuple[torch.Tensor, torch.Tensor]] | None = None
-    hidden_dim: int | None = None
-    if cfg.mode == "frozen" and canonical(args.arm) != "random" and args.label_frac >= 1.0:
+    if use_frozen_cache and not per_seed_body:
         cache_path = _cache_file_path(
             args.cache_dir, args.arm, identity["encoder"], identity["data_version"],
             args.split_col,
@@ -626,38 +661,13 @@ def main(argv: list[str] | None = None) -> None:
         if cache_path is not None and cache_path.exists():
             print(f"loading cached frozen embeddings from {cache_path}...", flush=True)
             frozen_cache = torch.load(cache_path, map_location="cpu", weights_only=True)
-            hidden_dim = int(frozen_cache["train"][0].shape[-1])
         else:
             print(
                 f"caching frozen backbone embeddings once across seeds "
                 f"(extract_batch_size={extract_bs})...",
                 flush=True,
             )
-            shared_body = load_encoder(args.arm, args.checkpoint, window=args.window, seed=0)
-            hidden_dim = shared_body.hidden_size
-            tmp_clf = VariantClassifier(shared_body, cfg).to(device)
-            frozen_cache = {
-                "train": _extract_pooled_cache(
-                    tmp_clf, full_train_pairs[0], full_train_pairs[1],
-                    extract_bs, device, amp, split_name="train",
-                ),
-                "test": _extract_pooled_cache(
-                    tmp_clf, Tr, Ta, extract_bs, device, amp, split_name="test",
-                ),
-            }
-            if val_pairs is not None:
-                frozen_cache["val"] = _extract_pooled_cache(
-                    tmp_clf, val_pairs[0], val_pairs[1],
-                    extract_bs, device, amp, split_name="val",
-                )
-            for name, _, (Er, Ea) in extra_sets:
-                frozen_cache[f"extra:{name}"] = _extract_pooled_cache(
-                    tmp_clf, Er, Ea, extract_bs, device, amp, split_name=name,
-                )
-            del tmp_clf, shared_body
-            gc.collect()
-            if device == "cuda":
-                torch.cuda.empty_cache()
+            frozen_cache = pool_frozen(body_seed=0)
             if cache_path is not None:
                 torch.save(frozen_cache, cache_path)
                 print(f"saved frozen embedding cache to {cache_path}", flush=True)
@@ -690,8 +700,14 @@ def main(argv: list[str] | None = None) -> None:
             sub_df = subsample_stratified(train_df, args.label_frac, seed)
             train_pairs = make_pairs(genome, sub_df, cfg.window)[:3]
 
+        if per_seed_body:
+            # Not written to the disk cache: the seed store keeps the result,
+            # and three 32.5M-body caches would cost ~9 GB of home quota.
+            print(f"pooling frozen random body for seed {seed} "
+                  f"(extract_batch_size={extract_bs})...", flush=True)
+            frozen_cache = pool_frozen(body_seed=seed)
         if frozen_cache is not None:
-            assert hidden_dim is not None
+            hidden_dim = int(frozen_cache["train"][0].shape[-1])
             body = DnaLM(ModelConfig(hidden=hidden_dim, layers=1, heads=1, ffn=4, max_len=16))
         else:
             body = load_encoder(args.arm, args.checkpoint, window=args.window, seed=seed)
