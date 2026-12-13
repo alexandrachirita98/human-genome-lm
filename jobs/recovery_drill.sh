@@ -21,10 +21,9 @@
 # sends SIGTERM to this script two minutes before the 10-minute limit, the
 # walltime path the main run relies on.
 set -euo pipefail
-PROJ=$HOME
 
 module load libraries/cuda-13 2>/dev/null || true
-source $PROJ/envs/dnalm/bin/activate
+source "$HOME/envs/dnalm/bin/activate"
 
 cd "${SLURM_SUBMIT_DIR:-$(dirname "$(readlink -f "$0")")/..}"
 mkdir -p logs
@@ -34,9 +33,10 @@ OUT="${1:?usage: sbatch jobs/recovery_drill.sh RUN_DIR [pretrain args...]}"; shi
 CONFIG=jobs/recovery_drill.json
 if [[ -n "${RESTORE_FROM:-}" ]]; then
   # The workstation copy seeds a CLEAN run directory; restore refuses
-  # otherwise, and checks the copy against this clone's corpus.
+  # otherwise, and checks the copy against this clone's corpus. Training keeps
+  # the drill config: the restored config.json drops per-job settings, and the
+  # drill needs its one-minute checkpoint cadence (resume checks the rest).
   python -m dnalm.backup restore --dest "$RESTORE_FROM" --out "$OUT" --corpus data/corpus
-  CONFIG="$OUT/config.json"
 fi
 echo "drill out=$OUT config=$CONFIG args=$* job=$SLURM_JOB_ID"
 python -c "import torch; assert torch.cuda.is_available(), 'NO GPU'"
