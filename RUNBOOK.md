@@ -1,0 +1,182 @@
+# Runbook
+
+How to set up, run, and recover every stage of `human-genome-lm`: a small DNA
+language model pretrained on hg38 and scored zero-shot on ClinVar variants.
+
+Every stage goes through one entry point, `./run.sh <command>`. The SLURM
+scripts in `jobs/` call the same entry point, so a local run and a cluster run
+are the same command.
+
+## Pipeline
+
+1. Download hg38 (soft-masked) and the phyloP / phastCons 470-way bigWigs.
+2. Build the uint8 memmap corpus and the conserved-window index.
+3. Build the ClinVar variants table.
+4. Run the eight stage gates.
+5. Pretrain: the pilot, then the delta-step experiments.
+6. Score runs zero-shot against the phyloP baseline; optionally fine-tune.
+7. Plot results.
+
+## Repository layout
+
+| Path | Holds |
+| --- | --- |
+| `dnalm/` | Package: genome sampler, model, pretrain, evaluate, finetune, encoders (Caduceus, NTv2) |
+| `scripts/` | Data download and build, scoring, plots, throughput, profiling |
+| `jobs/` | Slurm scripts for pilot, pretraining, public zero-shot and frozen Caduceus |
+| `tests/` | Unit tests and stage gates (`gate_all.sh`) |
+| `notebooks/` | Dataset analysis notebooks (see `notebooks/README.md`) |
+| `results/` | `experiments.json`, per-stratum results, `pilot_decision.md`, plots |
+| `data/` | `raw/`, `corpus/`, `corpus_smoke/`, `variants/` (gitignored) |
+| `runs/` | Checkpoints and logs per run (gitignored) |
+
+## Setup
+
+### Local machine (CPU or GPU)
+
+Python 3.10 or newer; 3.11 is what the local setup is tested with.
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/python -m pip install --upgrade pip setuptools wheel
+.venv/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/python -m pip install -r requirements.txt -e '.[train,dev]'
+source .venv/bin/activate
+```
+
+With an NVIDIA GPU, use the CUDA torch index instead (for example
+`https://download.pytorch.org/whl/cu121`).
+
+`./setup.sh` installs only the notebook environment and registers the
+**Genomics Project** Jupyter kernel. `./setup.sh --force` rebuilds `.venv`.
+
+### UPB cluster (fep, SLURM)
+
+Build the environment inside a GPU job, never on the fep front end:
+
+```bash
+srun --partition=ucsx --gres=gpu:1 --cpus-per-task=8 --mem=32G --time=01:00:00 --pty bash
+bash setup_cluster.sh
+```
+
+- The venv lives at `~/envs/dnalm` (override with `ENV_DIR`).
+- Torch comes from the PyTorch CUDA index, not `requirements.txt`
+  (override the tag with `CUDA_TAG`, default `cu121`).
+- Access guide: <https://guides.upb.ro/docs/grid/grid-access>.
+
+### Data
+
+| Data | Command | Size |
+| --- | --- | --- |
+| hg38, soft-masked | `bash scripts/download_hg38.sh` | ~1 GB gzipped |
+| phyloP + phastCons 470-way | `bash scripts/download_conservation.sh` | 10.7 + 4.7 GiB |
+| Smoke genome (chr21, chr22) | already in `data/raw/` locally | ~97.5M bases |
+
+Both conservation tracks must be 470-way. Mixing depths multiplies scores
+calibrated on different species sets and nothing errors. Verify with
+`python scripts/check_bigwigs.py`.
+
+## Running
+
+Activate the venv first; `run.sh` warns if none is active.
+
+| Command | Does |
+| --- | --- |
+| `./run.sh corpus` | Build the memmap corpus from hg38 into `data/corpus/` |
+| `./run.sh conserved-index` | Build the conserved-window index |
+| `./run.sh variants` | Build the ClinVar table in `data/variants/` |
+| `./run.sh gates` | All eight stage gates in dependency order (~2 min, no GPU) |
+| `./run.sh pretrain [args]` | Stage-1 pretraining (`python -m dnalm.pretrain`) |
+| `./run.sh zeroshot CKPT\|ENCODER [split]` | Zero-shot LLR on variants plus the phyloP baseline. Takes a `.pt` file, `caduceus`, or `ntv2=HF_ID` |
+| `./run.sh finetune ARM [args]` | Stage-2 fine-tuning |
+
+`python -m dnalm.pretrain --help` lists every pretraining flag.
+
+### Smoke run (local, minutes)
+
+```bash
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 ./run.sh pretrain \
+  --smoke --no-conservation --corpus data/corpus_smoke --out runs/local-smoke
+```
+
+### Cluster: pilot and experiments
+
+Submit from the clone that holds `data/`. Jobs `cd` to `SLURM_SUBMIT_DIR`.
+
+```bash
+CORPUS=data/corpus ./tests/gate_all.sh    # preflight; do not request a GPU if this fails
+mkdir -p logs
+sbatch jobs/pilot.sh                      # 3 model sizes, 1 h each
+EXP=conservation sbatch jobs/experiment.sh
+EXP=context-4kb MAX_HOURS=3.0 sbatch jobs/experiment.sh
+sbatch jobs/zeroshot_pretrained.sh
+sbatch jobs/finetune_caduceus.sh
+```
+
+Experiments are defined in `dnalm/experiments.py`
+(`python -m dnalm.experiments list`):
+
+| Experiment | Flags | Hours |
+| --- | --- | --- |
+| `baseline` | `--no-conservation --sampling uniform` | 2.5 |
+| `conservation` | `--sampling uniform` | 2.5 |
+| `repeat-ablation` | `--sampling uniform --repeat-weight 1.0` | 2.5 |
+| `conserved-windows` | `--sampling conserved` | 2.5 |
+| `no-rc` | `--no-conservation --sampling uniform --no-rc-augment` | 2.5 |
+| `context-4kb` | `--no-conservation --sampling uniform --window 4096 --batch-size 8` | 2.5 |
+
+`experiment.sh` keeps the original 50,580-step target, derived from 5.62 steps/s so the cosine LR
+schedule completes, and resumes from `runs/exp-$EXP/ckpt_last.pt` when one
+exists. Resubmitting the same command continues a killed run.
+The context-4kb command gives the longer-window run extra time to reach that
+step target. Checkpoints stay under `runs/`; zero-shot reports for public models
+go to `results/zeroshot/` and frozen Caduceus reports go to `results/finetune/`.
+Submit the zero-shot job after context-4kb finishes if its score is needed.
+
+Main config (from `results/pilot_decision.md`): 10 layers, hidden 512,
+window 1024, batch 32, 32.5M parameters, on an A100-PCIE-40GB.
+
+## After a run
+
+| Task | Command |
+| --- | --- |
+| Score runs (val loss, perplexity, bits per base, AUPRC, per stratum) | `python scripts/score_runs.py runs/exp-*` |
+| Score a pretrained encoder alongside | `python scripts/score_runs.py --encoder caduceus --out-prefix results/zeroshot/caduceus` |
+| Plot results | `python scripts/plot_results.py --results-dir results --out results/plots [--pdf]` |
+| Throughput and genome passes from logs | `python scripts/throughput.py runs/pilot-*` |
+| Profile training steps | `python scripts/profile_step.py --corpus data/corpus_smoke --smoke` |
+| Resume a stopped run | `./run.sh pretrain --out runs/<name> --resume` |
+| Watch a cluster job | `squeue -u $USER`, then `tail -f logs/dnalm-exp-<jobid>.out` |
+
+## Verified UPB runs
+
+| Slurm job | Stage | Partition | Elapsed |
+| --- | --- | --- | --- |
+| 326559 | Corpus and variants preparation | `haswell` | 00:42:37 |
+| 326569, 326666 | A100 profiling, then Flash Attention profiling | `ucsx` | 00:08:40, 00:02:08 |
+| 326697 | context-4kb pretraining | `ucsx` | 02:31:27 |
+| 326902 | Public checkpoint zero-shot scoring | `ucsx` | 00:24:00 |
+| 326913 | context-4kb zero-shot scoring | `ucsx` | 00:09:03 |
+| 326747 | Frozen Caduceus, full ClinVar labels, 5 epochs × 3 seeds | `ucsx` | 02:31:43 |
+
+These jobs completed with exit code `0:0`. The context-4kb training config
+and metrics are in `results/experiment/context-4kb/`. The fine-tuning runtime
+includes shared embedding extraction and all three classifier seeds.
+
+## Troubleshooting
+
+First move when anything breaks: `CORPUS=data/corpus ./tests/gate_all.sh`. It
+reports every failing gate in one pass.
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `NO CORPUS at .../data/corpus/index.json` | Job submitted from a clone without `data/` | `sbatch` from the clone that has `data/`, or symlink it in |
+| `AssertionError: NO GPU` | No GPU allocated, or CPU torch wheel installed | Check `--gres=gpu:1`; reinstall torch from the CUDA index |
+| `WARNING: no venv active` | Shell not activated | `source .venv/bin/activate` (cluster: `~/envs/dnalm/bin/activate`) |
+| Walltime kill loses the run, no checkpoint | Python never receives SIGTERM | Keep `exec` in `run.sh`; keep `#SBATCH --signal=B:TERM@300` |
+| Loss flat, LR never anneals | `--steps` unreachable, LR stays at peak | Set steps from measured steps/s x hours, as `experiment.sh` does |
+| `FATAL: this is fep` | `setup_cluster.sh` run on the front end | Get an interactive job with `srun ... --pty bash` first |
+| Disk full mid-run | Quota on the filesystem being written | Read the `df -h .` line in the job log; clean old `runs/` |
+| Out of VRAM or RAM on a small local GPU | Batch or window too large | Lower `--batch-size` or `--window`, or use the cluster |
+| Conservation gate skipped | No `data/raw/phyloP.bw` | `bash scripts/download_conservation.sh` |
+| Gate 7 skipped | No `data/variants/clinvar.parquet` | `./run.sh variants` |
