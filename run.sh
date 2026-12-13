@@ -7,7 +7,7 @@
 #   ./run.sh variants               build the ClinVar table
 #   ./run.sh gates                  every stage gate, in dependency order
 #   ./run.sh pretrain [args...]     stage-1 pre-training
-#   ./run.sh zeroshot CKPT          zero-shot LLR of a checkpoint
+#   ./run.sh zeroshot CKPT|ENCODER  zero-shot LLR: a .pt file, or caduceus, ntv2=HF_ID, ...
 #   ./run.sh finetune ARM [args]    stage-2 fine-tuning
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -31,22 +31,23 @@ case "$cmd" in
   pretrain)         exec python -m dnalm.pretrain "$@" ;;
   finetune)         exec python -m dnalm.finetune --arm "$@" ;;
   zeroshot)
-    ck="${1:?usage: ./run.sh zeroshot CHECKPOINT}"; shift
+    ck="${1:?usage: ./run.sh zeroshot CHECKPOINT.pt|ENCODER[=CHECKPOINT] [split]}"; shift
     python - "$ck" "$@" <<'PY'
-import sys
-from dnalm.model import DnaLM
+import os, sys
+from dnalm.encoders import load_encoder, parse_spec
 from dnalm.genome import Genome, GenomeConfig
 from dnalm.variants import load
 from dnalm.evaluate import zero_shot_llr, evaluate, format_table, phylop_baseline
 
 ck = sys.argv[1]
 split = sys.argv[2] if len(sys.argv) > 2 else "test"
-model, _ = DnaLM.load(ck, strict=False)
+# A bare file path is one of our checkpoints; anything else is an encoder spec.
+model = load_encoder("dnalm", ck) if os.path.isfile(ck) else load_encoder(*parse_spec(ck))
 g = Genome(GenomeConfig(split=split))
 v = load(split=split)
 print(f"{len(v):,} variants, split={split}")
 
-print("\n=== ours, zero-shot LLR ===")
+print(f"\n=== {ck}, zero-shot LLR ===")
 print(format_table(evaluate(zero_shot_llr(model, g, v), v)))
 
 print("\n=== phyloP baseline (the one we expect to lose to) ===")

@@ -5,9 +5,15 @@ One script for all six arms, because the alternative is six slightly different
 invocations and a comparison nobody trusts. Writes results/experiments.json.
 
     python scripts/score_runs.py runs/exp-*
+    python scripts/score_runs.py runs/exp-* --encoder caduceus --encoder ntv2
+
+--encoder NAME[=CHECKPOINT] adds a pretrained model from dnalm.encoders as an
+extra row, zero-shot on the same variants. It has no training log, so its
+training-log columns (val, steps, throughput, passes) are NaN.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import sys
@@ -19,7 +25,7 @@ import pandas as pd
 sys.path.insert(0, ".")
 from dnalm.evaluate import evaluate, zero_shot_llr, phylop_baseline   # noqa: E402
 from dnalm.genome import Genome, GenomeConfig                          # noqa: E402
-from dnalm.model import DnaLM                                          # noqa: E402
+from dnalm.encoders import load_encoder, parse_spec                    # noqa: E402
 from dnalm.variants import load                                        # noqa: E402
 
 GENOME_BP = 3.088e9
@@ -56,8 +62,23 @@ def final_val(run: Path) -> dict:
     }
 
 
+# An encoder scored with --encoder has no training log here: every log-derived
+# column is NaN (passes too, since letters_seen is), never a misleading 0.
+NO_LOG = dict.fromkeys(["val_loss", "val_ppl", "bits_per_base", "vs_random", "steps",
+                        "hours", "steps_per_sec", "letters_seen"], float("nan"))
+
+
 def main() -> None:
-    runs = [Path(p) for p in sys.argv[1:]] or sorted(Path("runs").glob("exp-*"))
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("runs", nargs="*", type=Path,
+                    help="run directories with ckpt_last.pt + metrics.jsonl "
+                         "(default: runs/exp-*)")
+    ap.add_argument("--encoder", action="append", default=[], metavar="NAME[=CHECKPOINT]",
+                    help="also score a pretrained encoder, e.g. caduceus, "
+                         "ntv2=InstaDeepAI/..., dnalm=path/to.pt; repeatable")
+    args = ap.parse_args()
+    runs = args.runs or ([] if args.encoder else sorted(Path("runs").glob("exp-*")))
 
     # ONE genome, ONE variants table, shared across every arm. Building them
     # per-arm invites a different filter or split per arm, and then the pos_rate
@@ -74,16 +95,27 @@ def main() -> None:
     # has no such check and would otherwise score one row more, leaving the
     # pos_rate column unequal over a variant no model ever saw.
     usable = None
+    # (name, model loader, training-log metrics). Loaders are lazy so only one
+    # model sits in memory at a time.
+    arms = []
     for run in runs:
         ck = run / "ckpt_last.pt"
         if not ck.exists():
             print(f"  skip {run.name}: no checkpoint")
             continue
-        name = run.name.replace("exp-", "")
+        arms.append((run.name.replace("exp-", ""),
+                     lambda ck=ck: load_encoder("dnalm", str(ck)),
+                     lambda run=run: final_val(run)))
+    for spec in args.encoder:
+        enc, ckpt = parse_spec(spec)
+        arms.append((spec, lambda enc=enc, ckpt=ckpt: load_encoder(enc, ckpt),
+                     lambda: dict(NO_LOG)))
+
+    for name, load_model, metrics in arms:
         print(f"-- {name}")
 
-        m = final_val(run)
-        model, _ = DnaLM.load(ck, strict=False)
+        m = metrics()
+        model = load_model()
 
         # window=1024 for every arm, context-4kb included: this is the SCORING
         # window, and it has to be identical across arms or the comparison is
@@ -112,6 +144,7 @@ def main() -> None:
                "n_pos": allrow["n_pos"],
                "passes": m["letters_seen"] / GENOME_BP}
         rows.append(row)
+        del model
         print(f"   val {row['val_loss']:.4f}   AUPRC {row['auprc']:.3f} "
               f"[{row['auprc_lo']:.3f},{row['auprc_hi']:.3f}]   "
               f"AUROC {row['auroc']:.3f}   {row['passes']:.2f} passes")
