@@ -38,10 +38,10 @@ Test split: 32,101 ClinVar variants, 10.4% pathogenic (random AUPRC is 0.104).
 | repeat-ablation | conservation, repeat weight 1.0 | 1.180 | 0.513 | 0.106 (0.101-0.111) |
 | conserved-windows | sample from conserved windows | 1.249 | 0.483 | 0.102 (0.097-0.107) |
 | no-rc | baseline without reverse-complement augmentation | 1.122 | 0.517 | 0.108 (0.104-0.114) |
-| context-4kb | 4,096-letter pretraining windows, 1,024-letter scoring windows | 1.216¹ | 0.491 | 0.104 (0.100–0.110) |
+| context-4kb | 4,096-letter pretraining windows, 1,024-letter scoring windows | 1.210¹ | 0.491 | 0.104 (0.100–0.110) |
 | phyloP | conservation score, no model | - | 0.918 | 0.655 (0.636-0.674) |
 
-¹ Validation for this arm uses 4,096-letter windows.
+¹ Re-scored from the final checkpoint on 1,024-letter validation windows like the other arms (`scripts/revalidate.py`, `results/revalidate_1024.json`); the training log, which validated on 4,096-letter windows, reads 1.216.
 
 After about half a pass over hg38, all six arms beat random letter guessing.
 Their overall zero-shot AUPRC intervals overlap the pathogenic prevalence

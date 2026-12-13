@@ -1,0 +1,14 @@
+[
+  {
+    "run": "exp-context-4kb",
+    "checkpoint": "ckpt_final.pt",
+    "step": 50580,
+    "trained_window": 4096,
+    "val_window": 1024,
+    "val_batch_size": 32,
+    "val_batches": 20,
+    "val_loss": 1.2103363156318665,
+    "val_ppl": 3.3546126715334768,
+    "vs_random": -0.17595804548802407
+  }
+]

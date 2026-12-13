@@ -38,7 +38,7 @@
         repeat-ablation   & 49,304 & 1.180 & 3.25 & 0.513 & 0.106 \,{\tiny(0.101--0.111)} \\
         conserved-windows & 50,250 & 1.249 & 3.49 & 0.483 & 0.102 \,{\tiny(0.097--0.107)} \\
         no-rc             & 50,580 & \textbf{1.122} & \textbf{3.07} & 0.517 & 0.108 \,{\tiny(0.104--0.114)} \\
-        context-4kb       & 50,580 & 1.216$^\dagger$ & 3.37$^\dagger$ & 0.491 & 0.104 \,{\tiny(0.100--0.110)} \\
+        context-4kb       & 50,580 & 1.210$^\dagger$ & 3.35$^\dagger$ & 0.491 & 0.104 \,{\tiny(0.100--0.110)} \\
         \midrule
         \color{upbgrey} random            & \color{upbgrey}-- & \color{upbgrey}1.386 & \color{upbgrey}4.00 & \color{upbgrey}0.500 & \color{upbgrey}0.104 \\
         \color{upbgrey} phyloP (no model) & \color{upbgrey}-- & \color{upbgrey}--    & \color{upbgrey}--   & \color{upbgrey}0.918 & \color{upbgrey}0.655 \,{\tiny(0.636--0.674)} \\
@@ -53,7 +53,7 @@
         \item \textbf{Overall pathogenicity scores stay near chance:} each AUPRC interval overlaps the 0.104 prevalence baseline.
         \item As predicted, conservation weights \emph{raise} validation loss: the model spends capacity on conserved letters.
     \end{itemize}
-    \muted{Test set: 32,101 ClinVar variants on chr22, 10.4\% pathogenic. Full numbers: \texttt{results/experiments.json}, \texttt{results/zeroshot/}. $^\dagger$Validation uses 4,096 letters. All arms use 1,024 letters for scoring.}
+    \muted{Test set: 32,101 ClinVar variants on chr22, 10.4\% pathogenic. Full numbers: \texttt{results/experiments.json}, \texttt{results/zeroshot/}. $^\dagger$Re-scored from the final checkpoint on 1,024-letter windows like every arm (training log, 4,096: 1.216), \texttt{results/revalidate\_1024.json}.}
 \end{frame}
 
 % ---------------------------------------------------------------------------
