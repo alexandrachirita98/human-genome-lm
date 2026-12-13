@@ -1,0 +1,212 @@
+node ucsx-ncit-gpu-wn100.grid.pub.ro
+NVIDIA A100-PCIE-40GB, 615.71.09
+
+################ hglm-old: L10 H512 B32 (main run)
+  NVIDIA A100-PCIE-40GB
+
+10 layers, hidden 512, window 1024, batch 32, conservation on
+
+phase        ms/step   share
+  sample       1553.7   88.9%
+  h2d             0.3    0.0%
+  mask            0.7    0.0%
+  forward        63.9    3.7%
+  backward      124.2    7.1%
+  optimiser       4.2    0.2%
+  sum          1747.0
+
+pipelined       385.3 ms/step   2.60 steps/s
+  floor if sampling fully hidden: 193.3 ms;  if nothing overlaps: 1747.0 ms
+
+8.25 TFLOP/step  ->  21.4 TFLOP/s  (7% of A100 bf16 peak)
+
+sync check (one warning per host sync left in a step):
+$HOME/envs/dnalm/lib64/python3.12/site-packages/torch/cuda/__init__.py:1036: UserWarning: Synchronization debug mode is a prototype feature and does not yet detect all synchronizing operations (Triggered internally at ../torch/csrc/cuda/Module.cpp:886.)
+  torch._C._cuda_set_sync_debug_mode(debug_mode)
+$HOME/hw/hglm-old/dnalm/pretrain.py:118: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  return (torch.from_numpy(t).to(self.dev),
+$HOME/hw/hglm-old/dnalm/pretrain.py:119: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  torch.from_numpy(w).to(self.dev))
+$HOME/hw/hglm-old/dnalm/model.py:119: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  targets[chosen] = tokens[chosen] % 6          # 6..9 -> 0..3, 0..3 unchanged
+$HOME/hw/hglm-old/dnalm/model.py:127: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  inputs[rnd] = torch.randint(0, N_BASES, (int(rnd.sum()),),
+$HOME/hw/hglm-old/dnalm/model.py:145: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  if not keep.any():
+$HOME/hw/hglm-old/dnalm/model.py:150: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  w = weights.reshape(-1)[keep]
+$HOME/hw/hglm-old/dnalm/model.py:153: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  return (per_pos[keep] * w).sum() / w.sum().clamp_min(1e-8)
+$HOME/envs/dnalm/lib64/python3.12/site-packages/torch/autograd/graph.py:825: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  return Variable._execution_engine.run_backward(  # Calls into the C++ engine to run the backward pass
+$HOME/hw/hglm-old/dnalm/pretrain.py:134: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  total += loss.item()
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+autograd::engine::evaluate_function: ScaledDotProduc...         0.09%     734.966us         0.83%       6.881ms     137.616us       0.000us         0.00%     229.925ms       4.598ms            50  
+            ScaledDotProductEfficientAttentionBackward0         0.03%     247.531us         0.74%       6.146ms     122.916us       0.000us         0.00%     229.925ms       4.598ms            50  
+aten::_scaled_dot_product_efficient_attention_backwa...         0.09%     719.504us         0.71%       5.898ms     117.966us       0.000us         0.00%     229.925ms       4.598ms            50  
+                    aten::_efficient_attention_backward         0.12%       1.013ms         0.57%       4.681ms      93.630us     220.217ms        26.57%     229.925ms       4.598ms            50  
+fmha_cutlassB_bf16_aligned_64x64_k64_dropout_sm80(Py...         0.00%       0.000us         0.00%       0.000us       0.000us     220.217ms        26.57%     220.217ms       4.404ms            50  
+                     aten::scaled_dot_product_attention         0.07%     552.025us         1.01%       8.373ms      83.735us       0.000us         0.00%     205.556ms       2.056ms           100  
+                                           aten::linear         0.22%       1.790ms         4.54%      37.497ms      91.456us       0.000us         0.00%     145.657ms     355.261us           410  
+                                            aten::copy_         1.47%      12.127ms         3.04%      25.060ms      12.107us     118.606ms        14.31%     118.606ms      57.297us          2070  
+                                               aten::mm         1.01%       8.316ms         1.48%      12.249ms      26.628us     109.817ms        13.25%     109.817ms     238.733us           460  
+          aten::_scaled_dot_product_efficient_attention         0.08%     655.195us         0.36%       3.001ms      60.023us       0.000us         0.00%     102.653ms       2.053ms            50  
+                     aten::_efficient_attention_forward         0.11%     900.013us         0.24%       2.006ms      40.125us     102.653ms        12.39%     102.653ms       2.053ms            50  
+fmha_cutlassF_bf16_aligned_64x64_rf_sm80(PyTorchMemE...         0.00%       0.000us         0.00%       0.000us       0.000us     102.653ms        12.39%     102.653ms       2.053ms            50  
+    autograd::engine::evaluate_function: AddmmBackward0         0.27%       2.202ms         2.10%      17.338ms     111.858us       0.000us         0.00%      86.089ms     555.414us           155  
+                                            aten::clone         0.23%       1.933ms         1.90%      15.721ms      21.987us       0.000us         0.00%      74.285ms     103.895us           715  
+                                         AddmmBackward0         0.14%       1.188ms         1.30%      10.694ms      68.995us       0.000us         0.00%      72.880ms     470.194us           155  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 825.349ms
+Self CUDA time total: 828.734ms
+
+
+################ hglm-old: L6 H384 B64
+  NVIDIA A100-PCIE-40GB
+
+6 layers, hidden 384, window 1024, batch 64, conservation on
+
+phase        ms/step   share
+  sample         19.0   10.3%
+  h2d             0.3    0.1%
+  mask            0.8    0.4%
+  forward        52.6   28.6%
+  backward      108.9   59.2%
+  optimiser       2.4    1.3%
+  sum           183.9
+
+pipelined       245.8 ms/step   4.07 steps/s
+  floor if sampling fully hidden: 164.9 ms;  if nothing overlaps: 183.9 ms
+
+6.03 TFLOP/step  ->  24.5 TFLOP/s  (8% of A100 bf16 peak)
+
+sync check (one warning per host sync left in a step):
+$HOME/envs/dnalm/lib64/python3.12/site-packages/torch/cuda/__init__.py:1036: UserWarning: Synchronization debug mode is a prototype feature and does not yet detect all synchronizing operations (Triggered internally at ../torch/csrc/cuda/Module.cpp:886.)
+  torch._C._cuda_set_sync_debug_mode(debug_mode)
+$HOME/hw/hglm-old/dnalm/pretrain.py:118: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  return (torch.from_numpy(t).to(self.dev),
+$HOME/hw/hglm-old/dnalm/pretrain.py:119: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  torch.from_numpy(w).to(self.dev))
+$HOME/hw/hglm-old/dnalm/model.py:119: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  targets[chosen] = tokens[chosen] % 6          # 6..9 -> 0..3, 0..3 unchanged
+$HOME/hw/hglm-old/dnalm/model.py:127: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  inputs[rnd] = torch.randint(0, N_BASES, (int(rnd.sum()),),
+$HOME/hw/hglm-old/dnalm/model.py:145: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  if not keep.any():
+$HOME/hw/hglm-old/dnalm/model.py:150: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  w = weights.reshape(-1)[keep]
+$HOME/hw/hglm-old/dnalm/model.py:153: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  return (per_pos[keep] * w).sum() / w.sum().clamp_min(1e-8)
+$HOME/envs/dnalm/lib64/python3.12/site-packages/torch/autograd/graph.py:825: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  return Variable._execution_engine.run_backward(  # Calls into the C++ engine to run the backward pass
+$HOME/hw/hglm-old/dnalm/pretrain.py:134: UserWarning: called a synchronizing CUDA operation (Triggered internally at ../c10/cuda/CUDAFunctions.cpp:150.)
+  total += loss.item()
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+autograd::engine::evaluate_function: ScaledDotProduc...         0.06%     485.447us         0.54%       4.392ms     146.413us       0.000us         0.00%     267.377ms       8.913ms            30  
+            ScaledDotProductEfficientAttentionBackward0         0.02%     170.286us         0.48%       3.907ms     130.231us       0.000us         0.00%     267.377ms       8.913ms            30  
+aten::_scaled_dot_product_efficient_attention_backwa...         0.06%     457.352us         0.46%       3.737ms     124.555us       0.000us         0.00%     267.377ms       8.913ms            30  
+                    aten::_efficient_attention_backward         0.08%     636.106us         0.37%       2.990ms      99.654us     257.140ms        31.84%     267.377ms       8.913ms            30  
+fmha_cutlassB_bf16_aligned_64x64_k64_dropout_sm80(Py...         0.00%       0.000us         0.00%       0.000us       0.000us     257.140ms        31.84%     257.140ms       8.571ms            30  
+                     aten::scaled_dot_product_attention         0.04%     340.056us         0.62%       5.092ms      84.860us       0.000us         0.00%     247.414ms       4.124ms            60  
+          aten::_scaled_dot_product_efficient_attention         0.05%     401.538us         0.22%       1.811ms      60.378us       0.000us         0.00%     123.626ms       4.121ms            30  
+                     aten::_efficient_attention_forward         0.07%     548.949us         0.15%       1.216ms      40.532us     123.626ms        15.31%     123.626ms       4.121ms            30  
+fmha_cutlassF_bf16_aligned_64x64_rf_sm80(PyTorchMemE...         0.00%       0.000us         0.00%       0.000us       0.000us     123.626ms        15.31%     123.626ms       4.121ms            30  
+                                           aten::linear         0.14%       1.175ms         2.85%      23.256ms      93.024us       0.000us         0.00%     114.050ms     456.201us           250  
+                                            aten::copy_         1.04%       8.515ms         2.09%      17.068ms      13.439us     103.497ms        12.81%     103.497ms      81.494us          1270  
+                                               aten::mm         0.64%       5.223ms         0.94%       7.673ms      27.405us      73.398ms         9.09%      73.398ms     262.135us           280  
+                                            aten::clone         0.14%       1.140ms         1.16%       9.447ms      21.717us       0.000us         0.00%      66.126ms     152.013us           435  
+void at::native::elementwise_kernel<128, 4, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us      60.748ms         7.52%      60.748ms     168.744us           360  
+autograd::engine::evaluate_function: NativeLayerNorm...         0.13%       1.034ms         0.62%       5.038ms      77.505us       0.000us         0.00%      60.357ms     928.576us            65  
+Self CPU time total: 815.732ms
+Self CUDA time total: 807.724ms
+
+
+################ human-genome-lm: L10 H512 B32 (main run)
+  NVIDIA A100-PCIE-40GB
+
+10 layers, hidden 512, window 1024, batch 32, conservation on
+
+phase        ms/step   share
+  sample          9.5    5.3%
+  h2d             0.2    0.1%
+  mask            0.4    0.2%
+  forward        53.7   29.7%
+  backward      112.8   62.4%
+  optimiser       4.2    2.3%
+  sum           180.8
+
+pipelined       171.4 ms/step   5.83 steps/s
+  floor if sampling fully hidden: 171.3 ms;  if nothing overlaps: 180.8 ms
+
+8.25 TFLOP/step  ->  48.1 TFLOP/s  (15% of A100 bf16 peak)
+
+sync check (one warning per host sync left in a step):
+$HOME/envs/dnalm/lib64/python3.12/site-packages/torch/cuda/__init__.py:1036: UserWarning: Synchronization debug mode is a prototype feature and does not yet detect all synchronizing operations (Triggered internally at ../torch/csrc/cuda/Module.cpp:886.)
+  torch._C._cuda_set_sync_debug_mode(debug_mode)
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+autograd::engine::evaluate_function: ScaledDotProduc...         0.11%     823.266us         1.45%      11.290ms     225.802us       0.000us         0.00%     234.928ms       4.699ms            50  
+            ScaledDotProductEfficientAttentionBackward0         0.04%     301.181us         1.34%      10.467ms     209.336us       0.000us         0.00%     234.928ms       4.699ms            50  
+aten::_scaled_dot_product_efficient_attention_backwa...         0.10%     769.771us         1.30%      10.166ms     203.313us       0.000us         0.00%     234.928ms       4.699ms            50  
+                    aten::_efficient_attention_backward         0.14%       1.119ms         1.14%       8.890ms     177.807us     225.018ms        26.43%     234.928ms       4.699ms            50  
+fmha_cutlassB_bf16_aligned_64x64_k64_dropout_sm80(Py...         0.00%       0.000us         0.00%       0.000us       0.000us     225.018ms        26.43%     225.018ms       4.500ms            50  
+                     aten::scaled_dot_product_attention         0.07%     555.370us         1.05%       8.188ms      81.882us       0.000us         0.00%     221.472ms       2.215ms           100  
+                                           aten::linear         0.22%       1.738ms         8.70%      67.894ms     165.596us       0.000us         0.00%     152.583ms     372.154us           410  
+                                            aten::copy_         1.62%      12.650ms        31.53%     246.119ms     118.612us     121.405ms        14.26%     121.405ms      58.508us          2075  
+                                               aten::mm         1.11%       8.691ms         5.56%      43.408ms      94.365us     112.432ms        13.20%     112.432ms     244.417us           460  
+          aten::_scaled_dot_product_efficient_attention         0.08%     643.401us         0.37%       2.924ms      58.488us       0.000us         0.00%     110.600ms       2.212ms            50  
+                     aten::_efficient_attention_forward         0.11%     884.155us         0.25%       1.986ms      39.723us     110.600ms        12.99%     110.600ms       2.212ms            50  
+fmha_cutlassF_bf16_aligned_64x64_rf_sm80(PyTorchMemE...         0.00%       0.000us         0.00%       0.000us       0.000us     110.600ms        12.99%     110.600ms       2.212ms            50  
+    autograd::engine::evaluate_function: AddmmBackward0         0.29%       2.295ms         7.94%      62.003ms     400.018us       0.000us         0.00%      87.736ms     566.042us           155  
+                                            aten::clone         0.23%       1.829ms         3.58%      27.983ms      39.413us       0.000us         0.00%      76.192ms     107.313us           710  
+                                         AddmmBackward0         0.16%       1.235ms         4.66%      36.360ms     234.581us       0.000us         0.00%      74.400ms     479.999us           155  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 780.624ms
+Self CUDA time total: 851.511ms
+
+
+################ human-genome-lm: L6 H384 B64
+  NVIDIA A100-PCIE-40GB
+
+6 layers, hidden 384, window 1024, batch 64, conservation on
+
+phase        ms/step   share
+  sample         17.9    9.7%
+  h2d             0.4    0.2%
+  mask            0.4    0.2%
+  forward        52.6   28.7%
+  backward      109.7   59.8%
+  optimiser       2.5    1.4%
+  sum           183.5
+
+pipelined       166.2 ms/step   6.02 steps/s
+  floor if sampling fully hidden: 165.6 ms;  if nothing overlaps: 183.5 ms
+
+6.03 TFLOP/step  ->  36.3 TFLOP/s  (12% of A100 bf16 peak)
+
+sync check (one warning per host sync left in a step):
+$HOME/envs/dnalm/lib64/python3.12/site-packages/torch/cuda/__init__.py:1036: UserWarning: Synchronization debug mode is a prototype feature and does not yet detect all synchronizing operations (Triggered internally at ../torch/csrc/cuda/Module.cpp:886.)
+  torch._C._cuda_set_sync_debug_mode(debug_mode)
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+autograd::engine::evaluate_function: ScaledDotProduc...         0.07%     511.958us         1.28%       9.453ms     315.093us       0.000us         0.00%     273.758ms       9.125ms            30  
+            ScaledDotProductEfficientAttentionBackward0         0.02%     170.076us         1.21%       8.941ms     298.028us       0.000us         0.00%     273.758ms       9.125ms            30  
+aten::_scaled_dot_product_efficient_attention_backwa...         0.06%     438.023us         1.18%       8.771ms     292.358us       0.000us         0.00%     273.758ms       9.125ms            30  
+                    aten::_efficient_attention_backward         0.09%     643.535us         1.08%       8.019ms     267.290us     263.280ms        31.86%     273.758ms       9.125ms            30  
+fmha_cutlassB_bf16_aligned_64x64_k64_dropout_sm80(Py...         0.00%       0.000us         0.00%       0.000us       0.000us     263.280ms        31.86%     263.280ms       8.776ms            30  
+                     aten::scaled_dot_product_attention         0.05%     379.341us         1.32%       9.790ms     163.167us       0.000us         0.00%     260.020ms       4.334ms            60  
+          aten::_scaled_dot_product_efficient_attention         0.06%     425.629us         0.39%       2.881ms      96.023us       0.000us         0.00%     129.924ms       4.331ms            30  
+                     aten::_efficient_attention_forward         0.08%     581.250us         0.30%       2.227ms      74.239us     129.924ms        15.72%     129.924ms       4.331ms            30  
+fmha_cutlassF_bf16_aligned_64x64_rf_sm80(PyTorchMemE...         0.00%       0.000us         0.00%       0.000us       0.000us     129.924ms        15.72%     129.924ms       4.331ms            30  
+                                           aten::linear         0.16%       1.215ms        11.57%      85.632ms     342.527us       0.000us         0.00%     117.724ms     470.895us           250  
+                                            aten::copy_         1.23%       9.109ms        19.93%     147.535ms     115.714us     105.481ms        12.77%     105.481ms      82.730us          1275  
+                                               aten::mm         0.73%       5.438ms         6.73%      49.811ms     177.897us      74.627ms         9.03%      74.627ms     266.524us           280  
+                                            aten::clone         0.15%       1.123ms         5.09%      37.664ms      87.590us       0.000us         0.00%      67.523ms     157.031us           430  
+void at::native::elementwise_kernel<128, 4, at::nati...         0.00%       0.000us         0.00%       0.000us       0.000us      62.128ms         7.52%      62.128ms     172.579us           360  
+autograd::engine::evaluate_function: NativeLayerNorm...         0.14%       1.061ms         5.72%      42.321ms     651.097us       0.000us         0.00%      60.789ms     935.211us            65  
+Self CPU time total: 740.303ms
+Self CUDA time total: 826.272ms
+

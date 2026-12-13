@@ -101,7 +101,12 @@ def main() -> None:
 
         def fwd():
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=t.amp):
-                return weighted_mlm_loss(t.model.logits(inp), tgt,
+                padded = bool((tok == 10).any())       # PAD; as Trainer._batch
+                try:
+                    lg = t.model.logits(inp, padded)
+                except TypeError:                         # older model.py
+                    lg = t.model.logits(inp)
+                return weighted_mlm_loss(lg, tgt,
                                          wt_d if cfg.use_conservation else None)
         loss, dt = timed(fwd, sync); phases["forward"] += dt
         _, dt = timed(loss.backward, sync); phases["backward"] += dt

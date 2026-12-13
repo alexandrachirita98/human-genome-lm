@@ -67,19 +67,27 @@ class DnaLM(nn.Module):
                 nn.init.zeros_(m.bias)
 
     # ── the DnaEncoder protocol ──────────────────────────────────────────────
-    def embed(self, tokens: torch.Tensor) -> torch.Tensor:
-        """(B, L) -> (B, L, hidden). No head. Stage 2 and the frozen probe."""
+    def embed(self, tokens: torch.Tensor, padded: bool = True) -> torch.Tensor:
+        """(B, L) -> (B, L, hidden). No head. Stage 2 and the frozen probe.
+
+        padded=False promises the batch holds no PAD token, so no padding mask
+        is built. Any mask, even an all-False one, rules out the flash
+        attention kernel, and attention is ~40% of a pre-training step. The
+        caller has to know this from the CPU copy: checking the GPU tensor here
+        would sync with the host every step. Leave it True when unsure.
+        """
         B, L = tokens.shape
         if L > self.cfg.max_len:
             raise ValueError(f"sequence {L} > max_len {self.cfg.max_len}")
         pos = torch.arange(L, device=tokens.device).unsqueeze(0).expand(B, L)
         h = self.drop(self.tok(tokens) + self.pos(pos))
-        h = self.encoder(h, src_key_padding_mask=(tokens == PAD_TOKEN))
+        mask = (tokens == PAD_TOKEN) if padded else None
+        h = self.encoder(h, src_key_padding_mask=mask)
         return self.norm(h)
 
-    def logits(self, tokens: torch.Tensor) -> torch.Tensor:
-        """(B, L) -> (B, L, 4). Head #1."""
-        return self.lm_head(self.embed(tokens))
+    def logits(self, tokens: torch.Tensor, padded: bool = True) -> torch.Tensor:
+        """(B, L) -> (B, L, 4). Head #1. `padded` as in embed()."""
+        return self.lm_head(self.embed(tokens, padded))
 
     def adapter_modules(self) -> list[nn.Module]:
         """What 'adapter' fine-tuning unfreezes: the last two blocks + final norm."""

@@ -20,7 +20,7 @@ import numpy as np
 import torch
 
 from .conserve import ConservationConfig
-from .genome import Genome, GenomeConfig
+from .genome import PAD_TOKEN, Genome, GenomeConfig
 from .model import DnaLM, ModelConfig, mask_tokens, weighted_mlm_loss
 
 LN4 = math.log(4)     # 1.386, the "random guessing" line.
@@ -114,7 +114,10 @@ class Trainer:
 
     # ── one step ─────────────────────────────────────────────────────────────
     def _batch(self, genome: Genome, rng):
+        """(tokens, weights, padded) on the device. `padded` is read from the
+        CPU copy, where it is free, so the model can skip the padding mask."""
         t, w = genome.sample(self.cfg.batch_size, rng)
+        padded = bool((t == PAD_TOKEN).any())
         t, w = torch.from_numpy(t), torch.from_numpy(w)
         if self.dev == "cuda":
             # A copy from pageable memory blocks the host until every kernel
@@ -123,7 +126,7 @@ class Trainer:
             # copy behind that work instead.
             t, w = t.pin_memory(), w.pin_memory()
         return (t.to(self.dev, non_blocking=True),
-                w.to(self.dev, non_blocking=True))
+                w.to(self.dev, non_blocking=True), padded)
 
     def train_step(self) -> torch.Tensor:
         """One optimiser step. Returns the loss as a 0-d tensor still on the
@@ -133,10 +136,10 @@ class Trainer:
         self.opt.zero_grad(set_to_none=True)
         total = torch.zeros((), device=self.dev)
         for _ in range(self.cfg.accum):
-            tokens, weights = self._batch(self.train_genome, self.rng)
+            tokens, weights, padded = self._batch(self.train_genome, self.rng)
             inputs, targets = mask_tokens(tokens, self.trng, self.cfg.mask_prob)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.amp):
-                logits = self.model.logits(inputs)
+                logits = self.model.logits(inputs, padded)
                 loss = weighted_mlm_loss(
                     logits, targets,
                     weights if self.cfg.use_conservation else None)
@@ -156,10 +159,11 @@ class Trainer:
         trng = torch.Generator(device=self.dev).manual_seed(12345)
         losses = []
         for _ in range(self.cfg.val_batches):
-            tokens, _ = self._batch(self.val_genome, rng)
+            tokens, _, padded = self._batch(self.val_genome, rng)
             inputs, targets = mask_tokens(tokens, trng, self.cfg.mask_prob)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.amp):
-                loss = weighted_mlm_loss(self.model.logits(inputs), targets, None)
+                loss = weighted_mlm_loss(self.model.logits(inputs, padded),
+                                         targets, None)
             losses.append(loss.item())
         val = float(np.mean(losses))
         return {"val_loss": val, "val_ppl": math.exp(val),

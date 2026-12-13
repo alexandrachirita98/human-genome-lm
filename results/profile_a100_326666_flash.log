@@ -1,0 +1,118 @@
+node ucsx-ncit-gpu-wn100.grid.pub.ro
+NVIDIA A100-PCIE-40GB, 615.71.09
+################ L10 H512 B32 (main run)
+  NVIDIA A100-PCIE-40GB
+
+10 layers, hidden 512, window 1024, batch 32, conservation on
+
+phase        ms/step   share
+  sample          9.5    7.4%
+  h2d             0.2    0.2%
+  mask            0.4    0.3%
+  forward        36.8   28.5%
+  backward       78.1   60.5%
+  optimiser       4.1    3.2%
+  sum           129.1
+
+pipelined       119.8 ms/step   8.35 steps/s
+  floor if sampling fully hidden: 119.6 ms;  if nothing overlaps: 129.1 ms
+
+8.25 TFLOP/step  ->  68.8 TFLOP/s  (22% of A100 bf16 peak)
+
+sync check (one warning per host sync left in a step):
+$HOME/envs/dnalm/lib64/python3.12/site-packages/torch/cuda/__init__.py:1036: UserWarning: Synchronization debug mode is a prototype feature and does not yet detect all synchronizing operations (Triggered internally at ../torch/csrc/cuda/Module.cpp:886.)
+  torch._C._cuda_set_sync_debug_mode(debug_mode)
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                           aten::linear         0.40%       2.060ms        13.13%      68.330ms     166.658us       0.000us         0.00%     153.705ms     374.891us           410  
+                                               aten::mm         1.89%       9.852ms         8.07%      42.008ms      91.322us     115.206ms        19.30%     115.206ms     250.448us           460  
+                                            aten::copy_         2.04%      10.618ms        15.06%      78.351ms      46.777us      94.222ms        15.79%      94.222ms      56.252us          1675  
+autograd::engine::evaluate_function: ScaledDotProduc...         0.15%     797.098us         5.21%      27.101ms     542.012us       0.000us         0.00%      90.204ms       1.804ms            50  
+                ScaledDotProductFlashAttentionBackward0         0.06%     315.676us         5.06%      26.303ms     526.070us       0.000us         0.00%      90.204ms       1.804ms            50  
+     aten::_scaled_dot_product_flash_attention_backward         0.14%     710.153us         4.99%      25.988ms     519.756us       0.000us         0.00%      90.204ms       1.804ms            50  
+                        aten::_flash_attention_backward         0.22%       1.129ms         4.76%      24.768ms     495.366us      81.416ms        13.64%      90.204ms       1.804ms            50  
+    autograd::engine::evaluate_function: AddmmBackward0         0.44%       2.273ms         9.81%      51.019ms     329.155us       0.000us         0.00%      89.915ms     580.095us           155  
+                                         AddmmBackward0         0.24%       1.237ms         7.48%      38.940ms     251.225us       0.000us         0.00%      76.425ms     493.067us           155  
+void pytorch_flash::flash_bwd_dq_dk_dv_loop_seqk_par...         0.00%       0.000us         0.00%       0.000us       0.000us      70.306ms        11.78%      70.306ms       1.406ms            50  
+autograd::engine::evaluate_function: NativeLayerNorm...         0.34%       1.792ms        13.20%      68.658ms     653.886us       0.000us         0.00%      60.042ms     571.833us           105  
+                                             aten::add_         0.51%       2.656ms         3.50%      18.187ms      20.550us      49.514ms         8.30%      49.514ms      55.948us           885  
+                                            aten::clone         0.21%       1.103ms         3.14%      16.353ms      45.425us       0.000us         0.00%      48.826ms     135.629us           360  
+                               NativeLayerNormBackward0         0.06%     331.550us        11.79%      61.343ms     584.219us       0.000us         0.00%      46.587ms     443.688us           105  
+                       aten::native_layer_norm_backward         0.26%       1.342ms        11.73%      61.011ms     581.061us      40.896ms         6.85%      46.587ms     443.688us           105  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 520.289ms
+Self CUDA time total: 596.807ms
+
+################ L6 H384 B64
+  NVIDIA A100-PCIE-40GB
+
+6 layers, hidden 384, window 1024, batch 64, conservation on
+
+phase        ms/step   share
+  sample         17.9   14.0%
+  h2d             0.3    0.2%
+  mask            0.4    0.3%
+  forward        33.9   26.6%
+  backward       72.6   56.9%
+  optimiser       2.4    1.9%
+  sum           127.6
+
+pipelined       110.2 ms/step   9.08 steps/s
+  floor if sampling fully hidden: 109.7 ms;  if nothing overlaps: 127.6 ms
+
+6.03 TFLOP/step  ->  54.7 TFLOP/s  (18% of A100 bf16 peak)
+
+sync check (one warning per host sync left in a step):
+                                           aten::linear         0.27%       1.244ms        11.84%      54.922ms     219.686us       0.000us         0.00%     118.766ms     475.064us           250  
+autograd::engine::evaluate_function: ScaledDotProduc...         0.09%     434.240us         5.08%      23.566ms     785.536us       0.000us         0.00%     114.349ms       3.812ms            30  
+                ScaledDotProductFlashAttentionBackward0         0.03%     159.836us         4.99%      23.132ms     771.062us       0.000us         0.00%     114.349ms       3.812ms            30  
+     aten::_scaled_dot_product_flash_attention_backward         0.09%     400.478us         4.95%      22.972ms     765.734us       0.000us         0.00%     114.349ms       3.812ms            30  
+                        aten::_flash_attention_backward         0.14%     668.328us         4.81%      22.292ms     743.068us     106.600ms        19.44%     114.349ms       3.812ms            30  
+void pytorch_flash::flash_bwd_dq_dk_dv_loop_seqk_par...         0.00%       0.000us         0.00%       0.000us       0.000us      94.452ms        17.23%      94.452ms       3.148ms            30  
+                                            aten::copy_         1.42%       6.579ms        16.30%      75.598ms      73.041us      81.643ms        14.89%      81.643ms      78.882us          1035  
+                                               aten::mm         1.14%       5.297ms         7.52%      34.866ms     124.523us      75.076ms        13.69%      75.076ms     268.128us           280  
+autograd::engine::evaluate_function: NativeLayerNorm...         0.23%       1.057ms         4.10%      19.013ms     292.504us       0.000us         0.00%      61.064ms     939.454us            65  
+    autograd::engine::evaluate_function: AddmmBackward0         0.29%       1.334ms         6.77%      31.421ms     330.747us       0.000us         0.00%      61.033ms     642.454us            95  
+                                         AddmmBackward0         0.16%     754.143us         4.77%      22.151ms     233.172us       0.000us         0.00%      50.090ms     527.260us            95  
+                               NativeLayerNormBackward0         0.05%     238.545us         2.54%      11.771ms     181.099us       0.000us         0.00%      48.649ms     748.446us            65  
+                       aten::native_layer_norm_backward         0.18%     819.376us         2.49%      11.533ms     177.429us      43.511ms         7.94%      48.649ms     748.446us            65  
+                                             aten::add_         0.34%       1.579ms         2.32%      10.769ms      19.760us      44.610ms         8.14%      44.610ms      81.853us           545  
+                                            aten::clone         0.13%     614.357us         5.96%      27.672ms     125.782us       0.000us         0.00%      43.493ms     197.696us           220  
+
+################ context-4kb: L10 H512 W4096 B8, no conservation
+  NVIDIA A100-PCIE-40GB
+
+10 layers, hidden 512, window 4096, batch 8, conservation off
+
+phase        ms/step   share
+  sample          0.7    0.4%
+  h2d             0.2    0.1%
+  mask            0.4    0.2%
+  forward        54.3   30.3%
+  backward      118.6   66.1%
+  optimiser       5.1    2.8%
+  sum           179.2
+
+pipelined       176.9 ms/step   5.65 steps/s
+  floor if sampling fully hidden: 178.5 ms;  if nothing overlaps: 179.2 ms
+
+14.43 TFLOP/step  ->  81.6 TFLOP/s  (26% of A100 bf16 peak)
+
+sync check (one warning per host sync left in a step):
+autograd::engine::evaluate_function: ScaledDotProduc...         0.09%     728.228us         4.69%      39.686ms     793.719us       0.000us         0.00%     287.555ms       5.751ms            50  
+                ScaledDotProductFlashAttentionBackward0         0.03%     266.935us         4.61%      38.958ms     779.154us       0.000us         0.00%     287.555ms       5.751ms            50  
+     aten::_scaled_dot_product_flash_attention_backward         0.09%     730.711us         4.57%      38.691ms     773.816us       0.000us         0.00%     287.555ms       5.751ms            50  
+                        aten::_flash_attention_backward         0.14%       1.184ms         4.43%      37.463ms     749.260us     278.699ms        31.63%     287.555ms       5.751ms            50  
+void pytorch_flash::flash_bwd_dq_dk_dv_loop_seqk_par...         0.00%       0.000us         0.00%       0.000us       0.000us     267.589ms        30.37%     267.589ms       5.352ms            50  
+                                           aten::linear         0.20%       1.691ms        22.30%     188.675ms     460.184us       0.000us         0.00%     157.337ms     383.749us           410  
+                                               aten::mm         1.00%       8.423ms         4.40%      37.180ms      80.825us     116.725ms        13.25%     116.725ms     253.751us           460  
+                     aten::scaled_dot_product_attention         0.06%     507.838us         0.45%       3.801ms      76.020us       0.000us         0.00%     108.671ms       2.173ms            50  
+              aten::_scaled_dot_product_flash_attention         0.07%     581.002us         0.39%       3.293ms      65.863us       0.000us         0.00%     108.671ms       2.173ms            50  
+                         aten::_flash_attention_forward         0.11%     964.767us         0.29%       2.461ms      49.214us     108.671ms        12.33%     108.671ms       2.173ms            50  
+void pytorch_flash::flash_fwd_kernel<pytorch_flash::...         0.00%       0.000us         0.00%       0.000us       0.000us     108.671ms        12.33%     108.671ms       2.173ms            50  
+                                            aten::copy_         1.17%       9.883ms        19.08%     161.361ms      96.335us      95.579ms        10.85%      95.579ms      57.062us          1675  
+    autograd::engine::evaluate_function: AddmmBackward0         0.26%       2.203ms         7.63%      64.553ms     416.471us       0.000us         0.00%      90.908ms     586.504us           155  
+                                         AddmmBackward0         0.14%       1.187ms         4.04%      34.170ms     220.454us       0.000us         0.00%      77.321ms     498.845us           155  
+autograd::engine::evaluate_function: NativeLayerNorm...         0.20%       1.731ms        28.60%     241.916ms       2.304ms       0.000us         0.00%      60.508ms     576.263us           105  
+

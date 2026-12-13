@@ -210,3 +210,15 @@ def test_vocab_constants_agree_between_script_and_package():
     sys.path.insert(0, "scripts")
     import build_corpus as bc
     assert (bc.VOCAB_SIZE, bc.MASK, bc.PAD) == (VOCAB_SIZE, MASK_TOKEN, PAD_TOKEN)
+
+
+def test_padded_false_matches_masked_path_when_there_is_no_padding():
+    """padded=False skips the padding mask so attention can use the flash
+    kernel. On a batch with no PAD it must give the same answer as the masked
+    path; it is a speed switch, not a different model."""
+    torch.manual_seed(0)
+    m = DnaLM(TINY).eval()
+    x = torch.randint(0, 4, (2, 128))
+    with torch.no_grad():
+        assert torch.allclose(m.embed(x, padded=True), m.embed(x, padded=False),
+                              atol=1e-5)
