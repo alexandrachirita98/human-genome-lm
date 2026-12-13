@@ -5,6 +5,7 @@ Reads:
   - results/experiment/*/metrics.jsonl     (Stage 1 pre-training curves)
   - results/experiments.json               (Stage 1 zero-shot ClinVar summary)
   - results/experiments_by_stratum.json    (Stage 1 per-consequence breakdown)
+  - results/zeroshot/                    (Public-checkpoint zero-shot scores)
   - results/pilot_throughput.json          (A100 pilot throughput & pass budget)
   - results/finetune/*.json                (Stage 2 supervised fine-tuning runs)
 
@@ -184,7 +185,13 @@ def plot_stage1_training_curves(exp_root: Path, out_dir: Path, also_pdf: bool) -
 def plot_stage1_zeroshot_summary(exp_json: Path, out_dir: Path, also_pdf: bool) -> bool:
     if not exp_json.exists():
         return False
-    df = pd.DataFrame(json.loads(exp_json.read_text()))
+    rows = json.loads(exp_json.read_text())
+    for encoder, filename in (("caduceus", "caduceus.json"), ("ntv2", "ntv2-50m.json")):
+        path = exp_json.parent / "zeroshot" / filename
+        if path.is_file() and not any(row["experiment"] == encoder for row in rows):
+            rows.extend(row for row in json.loads(path.read_text())
+                        if row["experiment"] == encoder)
+    df = pd.DataFrame(rows)
     if df.empty:
         return False
 
@@ -256,6 +263,12 @@ def plot_stage1_per_stratum(stratum_json: Path, out_dir: Path, also_pdf: bool) -
     raw = json.loads(stratum_json.read_text())
     if not raw:
         return False
+
+    for encoder, filename in (("caduceus", "caduceus_by_stratum.json"),
+                              ("ntv2", "ntv2-50m_by_stratum.json")):
+        path = stratum_json.parent / "zeroshot" / filename
+        if path.is_file() and encoder not in raw:
+            raw[encoder] = json.loads(path.read_text())[encoder]
 
     strata_order = ["all", "missense", "splice", "intronic", "nonsense", "other"]
     models = list(raw.keys())
@@ -410,7 +423,7 @@ def plot_stage2_finetune(ft_dir: Path, out_dir: Path, also_pdf: bool) -> bool:
         axes[1].set_xlabel("Test AUROC (mean ± std across seeds)")
         axes[1].set_title("Stage 2 Supervised Test AUROC")
 
-        fig.suptitle("Stage 2 ClinVar Pathogenicity Classification Across Backbones", fontsize=13, fontweight="bold", y=1.02)
+        fig.suptitle("Stage 2 ClinVar Pathogenicity Classification", fontsize=13, fontweight="bold", y=1.02)
         fig.tight_layout()
         _save_fig(fig, out_dir, "05_stage2_finetune_comparison", also_pdf=also_pdf)
 

@@ -77,6 +77,8 @@ def main() -> None:
     ap.add_argument("--encoder", action="append", default=[], metavar="NAME[=CHECKPOINT]",
                     help="also score a pretrained encoder, e.g. caduceus, "
                          "ntv2=InstaDeepAI/..., dnalm=path/to.pt; repeatable")
+    ap.add_argument("--out-prefix", type=Path, default=Path("results/experiments"),
+                    help="output path stem for the overall and by-stratum JSON files")
     args = ap.parse_args()
     runs = args.runs or ([] if args.encoder else sorted(Path("runs").glob("exp-*")))
 
@@ -174,10 +176,11 @@ def main() -> None:
             print(f"    {k:<24} {v}")
         raise SystemExit(1)
 
-    Path("results").mkdir(exist_ok=True)
-    Path("results/experiments.json").write_text(json.dumps(rows, indent=2))
-    Path("results/experiments_by_stratum.json").write_text(
-        json.dumps(per_stratum, indent=2))
+    overall_path = args.out_prefix.with_name(f"{args.out_prefix.name}.json")
+    strata_path = args.out_prefix.with_name(f"{args.out_prefix.name}_by_stratum.json")
+    overall_path.parent.mkdir(parents=True, exist_ok=True)
+    overall_path.write_text(json.dumps(rows, indent=2))
+    strata_path.write_text(json.dumps(per_stratum, indent=2))
 
     df = pd.DataFrame(rows)
     cols = ["experiment", "hours", "passes", "val_loss", "val_ppl",
@@ -192,7 +195,7 @@ def main() -> None:
         for k, v in per_stratum.items()])
     print(sdf.to_string(index=False, float_format="%.3f"))
 
-    print("\nwrote results/experiments.json and results/experiments_by_stratum.json")
+    print(f"\nwrote {overall_path} and {strata_path}")
 
 
 if __name__ == "__main__":

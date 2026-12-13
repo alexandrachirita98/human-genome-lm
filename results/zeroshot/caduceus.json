@@ -1,0 +1,33 @@
+[
+  {
+    "experiment": "caduceus",
+    "val_loss": NaN,
+    "val_ppl": NaN,
+    "bits_per_base": NaN,
+    "vs_random": NaN,
+    "steps": NaN,
+    "hours": NaN,
+    "steps_per_sec": NaN,
+    "letters_seen": NaN,
+    "auroc": 0.5393260746753767,
+    "auprc": 0.13123620290742782,
+    "auprc_lo": 0.12340871438400097,
+    "auprc_hi": 0.13977991114263272,
+    "pos_rate": 0.10367278277935267,
+    "n": 32101,
+    "n_pos": 3328,
+    "passes": NaN
+  },
+  {
+    "experiment": "phyloP (baseline)",
+    "auroc": 0.9178921181616579,
+    "auprc": 0.6545180223829077,
+    "auprc_lo": 0.635590958785292,
+    "auprc_hi": 0.6739133637309669,
+    "pos_rate": 0.10367278277935267,
+    "n": 32101,
+    "n_pos": 3328,
+    "val_loss": NaN,
+    "val_ppl": NaN
+  }
+]
