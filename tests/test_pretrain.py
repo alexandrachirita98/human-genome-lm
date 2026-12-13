@@ -8,6 +8,7 @@ independent of data/ (the smoke corpus needs the phyloP bigWig otherwise).
 from __future__ import annotations
 
 import json
+import shutil
 import time
 
 import numpy as np
@@ -156,3 +157,22 @@ def test_a_failed_checkpoint_write_leaves_the_previous_one_usable(corpus, tmp_pa
     (out / "ckpt_last.pt.tmp").rmdir()
     train(corpus, out, "--steps", 30, "--resume")
     assert saved_step(out) == 30
+
+
+def test_resume_accepts_a_relocated_copy_of_the_same_corpus_only(corpus, tmp_path):
+    # A workstation restore reads the same data from a different path.
+    out = tmp_path / "run"
+    train(corpus, out, "--steps", 12, "--stop-at", 6)
+    moved = tmp_path / "elsewhere"
+    shutil.copytree(corpus, moved)
+    other = tmp_path / "other"
+    shutil.copytree(corpus, other)
+    (other / "chr21.u8").write_bytes(bytes(50_000))
+    index = json.loads((other / "index.json").read_text())
+    index["chroms"]["chr21"]["n_frac"] = 0.5        # different data, new index
+    (other / "index.json").write_text(json.dumps(index))
+
+    with pytest.raises(SystemExit, match="corpus"):
+        train(other, out, "--steps", 12, "--resume")
+    train(moved, out, "--steps", 12, "--resume")
+    assert saved_step(out) == 12

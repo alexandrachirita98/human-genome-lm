@@ -8,6 +8,7 @@ Run:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -71,6 +72,15 @@ class ResumeError(RuntimeError):
 # change to any of them would continue a different experiment, or a different
 # LR schedule, from the saved weights.
 ALLOCATION_FIELDS = {"max_hours", "stop_at", "ckpt_every_min"}
+# The corpus PATH may move (a workstation restore reads the same data from
+# another directory); the corpus itself may not. Its index.json hash, saved in
+# every checkpoint, is what resume compares instead.
+RELOCATABLE_FIELDS = {"genome.corpus"}
+
+
+def corpus_fingerprint(corpus: str | Path) -> str | None:
+    p = Path(corpus) / "index.json"
+    return hashlib.sha256(p.read_bytes()).hexdigest() if p.exists() else None
 
 
 def _flatten(d: dict, prefix: str = "") -> dict:
@@ -88,7 +98,8 @@ def config_differences(saved: dict, current: dict) -> list[str]:
     a, b = _flatten(saved), _flatten(current)
     return [f"{k}: {a.get(k, '<absent>')} -> {b.get(k, '<absent>')}"
             for k in sorted(a.keys() | b.keys())
-            if k not in ALLOCATION_FIELDS and a.get(k) != b.get(k)]
+            if k not in ALLOCATION_FIELDS | RELOCATABLE_FIELDS
+            and a.get(k) != b.get(k)]
 
 
 class Trainer:
@@ -129,6 +140,7 @@ class Trainer:
         self.val_genome = Genome(val_cfg)
 
         self.step = 0
+        self.corpus_sha256 = corpus_fingerprint(gcfg.corpus)
         # One identity per run, carried by every checkpoint, so the run record
         # and the workstation copies of a multi-job run can be told apart from
         # a different run that happens to share an --out directory name.
@@ -244,6 +256,7 @@ class Trainer:
             "elapsed": elapsed,
             "run_id": self.run_id,
             "status": status,
+            "corpus_index_sha256": self.corpus_sha256,
             "train_cfg": asdict(self.cfg),
         }
         # Stage the whole file, force it to disk, then rename over the old one.
@@ -273,6 +286,14 @@ class Trainer:
             raise ResumeError(f"cannot resume: unusable checkpoint {p}: "
                               f"missing {sorted(missing)}")
         diff = config_differences(ck["train_cfg"], asdict(self.cfg))
+        saved_corpus = ck["train_cfg"].get("genome", {}).get("corpus")
+        want = ck.get("corpus_index_sha256")
+        if want is not None and want != self.corpus_sha256:
+            diff.append(f"genome.corpus: {self.cfg.genome.corpus} holds "
+                        f"different data from {saved_corpus} (index.json sha256)")
+        elif want is None and str(saved_corpus) != str(self.cfg.genome.corpus):
+            # An older checkpoint without a fingerprint: the path is all we have.
+            diff.append(f"genome.corpus: {saved_corpus} -> {self.cfg.genome.corpus}")
         if diff:
             raise ResumeError(
                 f"cannot resume: {p} was trained with a different "
