@@ -115,13 +115,23 @@ class Trainer:
     # ── one step ─────────────────────────────────────────────────────────────
     def _batch(self, genome: Genome, rng):
         t, w = genome.sample(self.cfg.batch_size, rng)
-        return (torch.from_numpy(t).to(self.dev),
-                torch.from_numpy(w).to(self.dev))
+        t, w = torch.from_numpy(t), torch.from_numpy(w)
+        if self.dev == "cuda":
+            # A copy from pageable memory blocks the host until every kernel
+            # already queued has run, so the CPU could not sample batch n+1
+            # while the GPU trains on batch n. Pinned + non_blocking queues the
+            # copy behind that work instead.
+            t, w = t.pin_memory(), w.pin_memory()
+        return (t.to(self.dev, non_blocking=True),
+                w.to(self.dev, non_blocking=True))
 
-    def train_step(self) -> float:
+    def train_step(self) -> torch.Tensor:
+        """One optimiser step. Returns the loss as a 0-d tensor still on the
+        device: reading it here (`.item()`) would sync with the GPU every step,
+        so run() reads it once per log_every steps instead."""
         self.model.train()
         self.opt.zero_grad(set_to_none=True)
-        total = 0.0
+        total = torch.zeros((), device=self.dev)
         for _ in range(self.cfg.accum):
             tokens, weights = self._batch(self.train_genome, self.rng)
             inputs, targets = mask_tokens(tokens, self.trng, self.cfg.mask_prob)
@@ -131,7 +141,7 @@ class Trainer:
                     logits, targets,
                     weights if self.cfg.use_conservation else None)
             (loss / self.cfg.accum).backward()
-            total += loss.item()
+            total += loss.detach()
         torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.cfg.grad_clip)
         self.opt.step()
         self.sched.step()
@@ -234,7 +244,7 @@ class Trainer:
                 sps = self.cfg.log_every / dt
                 rec = {
                     "step": self.step,
-                    "loss": float(np.mean(window)),
+                    "loss": torch.stack(window).mean().item(),   # the one sync
                     "lr": self.sched.get_last_lr()[0],
                     "steps_per_sec": sps,
                     # tokens/sec is the number the pilot actually needs

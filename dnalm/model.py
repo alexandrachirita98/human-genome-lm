@@ -112,21 +112,21 @@ def mask_tokens(tokens: torch.Tensor, rng: torch.Generator, p: float = 0.15):
     maskable = tokens < N_TOKEN  # 0-3 ... plus repeats, added next
     maskable |= (tokens >= 6) & (tokens <= 9)
 
+    # Built with torch.where, never boolean-mask indexing: `x[mask] = ...` and
+    # `int(mask.sum())` each force a GPU->host sync, and a sync every step stops
+    # the CPU from sampling the next batch while the GPU trains on this one.
     r = torch.rand(tokens.shape, generator=rng, device=tokens.device)
     chosen = maskable & (r < p)
 
-    targets = torch.full_like(tokens, -100)
-    targets[chosen] = tokens[chosen] % 6          # 6..9 -> 0..3, 0..3 unchanged
+    targets = torch.where(chosen, tokens % 6, -100)   # 6..9 -> 0..3, 0..3 unchanged
 
-    inputs = tokens.clone()
     # 80 / 10 / 10 as in BERT: MASK / random base / unchanged. The 10% unchanged
     # is what stops the model only ever looking at MASK positions.
     r2 = torch.rand(tokens.shape, generator=rng, device=tokens.device)
-    inputs[chosen & (r2 < 0.8)] = MASK_TOKEN
-    rnd = chosen & (r2 >= 0.8) & (r2 < 0.9)
-    inputs[rnd] = torch.randint(0, N_BASES, (int(rnd.sum()),),
-                                generator=rng, device=tokens.device,
-                                dtype=tokens.dtype)
+    rand_base = torch.randint(0, N_BASES, tokens.shape, generator=rng,
+                              device=tokens.device, dtype=tokens.dtype)
+    inputs = torch.where(chosen & (r2 < 0.8), MASK_TOKEN, tokens)
+    inputs = torch.where(chosen & (r2 >= 0.8) & (r2 < 0.9), rand_base, inputs)
     return inputs, targets
 
 
@@ -141,13 +141,12 @@ def weighted_mlm_loss(logits: torch.Tensor, targets: torch.Tensor,
     flat_tgt = targets.reshape(-1)
     per_pos = F.cross_entropy(flat_logits, flat_tgt,
                               ignore_index=-100, reduction="none")
-    keep = flat_tgt != -100
-    if not keep.any():
-        return logits.sum() * 0.0          # keeps the graph alive, returns 0
-
-    if weights is None:
-        return per_pos[keep].mean()
-    w = weights.reshape(-1)[keep]
+    # Ignored positions come out of cross_entropy as exactly 0, so a 0/1 keep
+    # mask folded into the weights gives the masked mean without indexing.
+    # Boolean indexing and `if keep.any()` would each sync with the host.
+    keep = (flat_tgt != -100).to(per_pos.dtype)
+    w = keep if weights is None else weights.reshape(-1).to(per_pos.dtype) * keep
     # Weighted MEAN, not weighted sum: the loss stays comparable in magnitude to
-    # the unweighted arm, so ln(4) = 1.386 still means "random guessing".
-    return (per_pos[keep] * w).sum() / w.sum().clamp_min(1e-8)
+    # the unweighted arm, so ln(4) = 1.386 still means "random guessing". With
+    # nothing masked, both sums are 0 and the loss is 0 with the graph alive.
+    return (per_pos * w).sum() / w.sum().clamp_min(1e-8)
