@@ -411,19 +411,27 @@ class Trainer:
         log.close()
 
     def _truncate_metrics(self, step: int) -> None:
-        """Drop records past the restored step. After an abrupt stop the log
-        runs ahead of the newest surviving checkpoint, and the steps between
-        are about to be retrained along a different trajectory; keeping both
-        would give the learning curve two values for the same step."""
+        """Drop records past the restored step, and the earlier job's pause
+        record. After an abrupt stop the log runs ahead of the newest
+        surviving checkpoint, and the steps between are about to be retrained
+        along a different trajectory; keeping both would give the learning
+        curve two values for the same step. A pause record left mid-log would
+        read as the run's end to anything taking the last `done` line; the
+        pause itself stays recorded in run.json and the job's log."""
         p = self.out / "metrics.jsonl"
         if not p.exists():
             return
         lines = p.read_text().splitlines()
-        keep = [l for l in lines if l.strip()
-                and json.loads(l).get("step", 0) <= step]
+        keep = []
+        for l in lines:
+            if not l.strip():
+                continue
+            r = json.loads(l)
+            if r.get("step", 0) <= step and r.get("outcome") != PAUSED:
+                keep.append(l)
         if len(keep) < len(lines):
             print(f"[resume] dropped {len(lines) - len(keep)} metrics records "
-                  f"past step {step}", flush=True)
+                  f"past step {step} or marking a pause", flush=True)
             write_atomic(p, "".join(l + "\n" for l in keep))
 
     def _write_record(self, status: str) -> None:
