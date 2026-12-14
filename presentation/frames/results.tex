@@ -57,6 +57,77 @@
 \end{frame}
 
 % ---------------------------------------------------------------------------
+\begin{frame}{How the six arms learn: validation loss}
+    \pgfplotsset{
+        losscurve/.style={
+            width=\linewidth, height=5.4cm,
+            xlabel={Training step}, xlabel style={font=\scriptsize},
+            ylabel style={font=\scriptsize},
+            xticklabel style={font=\tiny}, yticklabel style={font=\tiny},
+            scaled x ticks=false,
+            xticklabel={\pgfmathprintnumber[fixed,precision=0,1000 sep={,}]{\tick}},
+            xmin=0, xmax=52000,
+            axis lines*=left, ymajorgrids, grid style={draw=lightgrey},
+            no markers, every axis plot/.append style={line width=0.9pt},
+            legend style={font=\tiny, draw=none, fill=none, at={(0.98,0.98)},
+                    anchor=north east, cells={anchor=west}, row sep=0.05ex},
+        }}
+    \begin{columns}[T]
+        \column{.48\textwidth}
+        \centering
+        \textbf{\small Uniform-loss arms}\\[0.5ex]
+        \begin{tikzpicture}
+            \begin{axis}[losscurve, ymin=1.10, ymax=1.40, ylabel={Validation loss (nats)}]
+                \addplot[upbblue] coordinates {
+                        (2000,1.2533) (6000,1.2431) (10000,1.2317) (14000,1.1812) (18000,1.1675)
+                        (22000,1.1600) (26000,1.1511) (30000,1.1436) (34000,1.1361) (38000,1.1284)
+                        (42000,1.1238) (46000,1.1222) (50580,1.1216)};
+                \addlegendentry{no-rc}
+                \addplot[upbred] coordinates {
+                        (2000,1.2540) (6000,1.2423) (10000,1.2378) (14000,1.2136) (18000,1.1750)
+                        (22000,1.1670) (26000,1.1607) (30000,1.1530) (34000,1.1457) (38000,1.1400)
+                        (42000,1.1359) (46000,1.1334) (50580,1.1329)};
+                \addlegendentry{baseline}
+                \addplot[upbgrey, dashed] coordinates {
+                        (2000,1.2639) (6000,1.2625) (10000,1.2607) (14000,1.2514) (18000,1.2484)
+                        (22000,1.2430) (26000,1.2381) (30000,1.2337) (34000,1.2293) (38000,1.2239)
+                        (42000,1.2188) (46000,1.2168) (50580,1.2161)};
+                \addlegendentry{context-4kb$^{\dagger}$}
+                \draw[upbred, dashed, thick] ({rel axis cs:0,0}|-{axis cs:0,1.3863}) -- ({rel axis cs:1,0}|-{axis cs:0,1.3863});
+            \end{axis}
+        \end{tikzpicture}
+        \muted{dashed: random, $\ln 4 = 1.386$}
+
+        \column{.48\textwidth}
+        \centering
+        \textbf{\small Conservation-weighted arms}\\[0.5ex]
+        \begin{tikzpicture}
+            \begin{axis}[losscurve, ymin=1.10, ymax=1.40, ylabel={Validation loss (nats)}]
+                \addplot[upbblue] coordinates {
+                        (2000,1.2590) (6000,1.2568) (10000,1.2494) (14000,1.2428) (18000,1.2389)
+                        (22000,1.2259) (26000,1.1936) (30000,1.1855) (34000,1.1847) (38000,1.1820)
+                        (42000,1.1806) (46000,1.1806) (49304,1.1796)};
+                \addlegendentry{repeat-ablation}
+                \addplot[upbred] coordinates {
+                        (2000,1.2691) (6000,1.2681) (10000,1.2609) (14000,1.2612) (18000,1.2550)
+                        (22000,1.2480) (26000,1.2416) (30000,1.2267) (34000,1.2082) (38000,1.2019)
+                        (42000,1.2000) (46000,1.1994) (49452,1.1983)};
+                \addlegendentry{conservation}
+                \addplot[upbgrey] coordinates {
+                        (2000,1.2689) (6000,1.2616) (10000,1.2637) (14000,1.2680) (18000,1.2596)
+                        (22000,1.2569) (26000,1.2533) (30000,1.2484) (34000,1.2376) (38000,1.2329)
+                        (42000,1.2270) (46000,1.2260) (50580,1.2248)};
+                \addlegendentry{conserved-windows}
+                \draw[upbred, dashed, thick] ({rel axis cs:0,0}|-{axis cs:0,1.3863}) -- ({rel axis cs:1,0}|-{axis cs:0,1.3863});
+            \end{axis}
+        \end{tikzpicture}
+        \muted{chr21, every 2,000 steps \quad ($^{\dagger}$validated at 4,096 letters)}
+    \end{columns}
+
+    \takeaway{Every arm is flat until 10--12K steps, then breaks downward, and five of six are still falling when the budget ends. Conservation weighting costs validation loss from the first evaluation, not just at the end.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
 \begin{frame}{Where the signal is: by variant type}
     \pgfplotsset{
         resbar/.style={
@@ -101,6 +172,8 @@
 
     \takeaway{Missense has the strongest consistent signal across our arms. The baseline reaches 0.63 AUROC on missense. phyloP reaches 0.99 on splice.}
 \end{frame}
+
+
 
 % ---------------------------------------------------------------------------
 \begin{frame}{Does context-4kb use its longer context?}
