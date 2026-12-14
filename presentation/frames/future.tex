@@ -1,0 +1,57 @@
+\section{Future work}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Future work}
+    \begin{columns}[T]
+        \column{.48\textwidth}
+        \textbf{Train longer}
+        \small
+        \begin{itemize}
+            \item Main run: 24 A100-hours, $\approx$5 passes over the genome
+                  (2.5 h only covers 0.54).
+            \item Track validation loss over the longer run to identify a plateau.
+            \item Use the profiled Flash Attention path for longer windows.
+        \end{itemize}
+
+        \vspace{1ex}
+        \normalsize\textbf{Supervised comparisons}
+        \small
+        \begin{itemize}
+            \item Compare heads trained on 1\%, 10\% and 100\% of ClinVar labels across three seeds.
+            \item Three starting points: random weights, a public checkpoint, our own checkpoint.
+        \end{itemize}
+
+        \column{.48\textwidth}
+        \textbf{Use models pre-trained by others}
+        \small
+        \begin{itemize}
+            \item Extend the frozen Caduceus comparison to NTv2 50M.
+            \item Compare against published scores (Evo 2, CADD, GPN-MSA) on TraitGym.
+        \end{itemize}
+
+        \vspace{1ex}
+        \normalsize\textbf{Better experiments}
+        \small
+        \begin{itemize}
+            \item Test the inherited \texttt{max(phyloP, 1)} floor like the repeat weight.
+            \item Skip letters with no conservation data instead of treating them as unimportant.
+            \item Splice-only test set (SpliceVarDB) to check what the model actually learned.
+        \end{itemize}
+    \end{columns}
+
+    \takeaway{Run longer pre-training, then compare the three initialization strategies on the same ClinVar split.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{References}
+    \scriptsize
+    \begin{itemize}
+        \item \emph{Genome modelling and design across all domains of life with Evo 2}. Nature, 2026.
+        \item \emph{Advancing regulatory variant effect prediction with AlphaGenome}. Nature, 2026.
+        \item \emph{TraitGym}, a benchmark for causal variant prediction. bioRxiv, 2025.
+        \item \emph{GPN-Star}, a phylogeny-aware genomic language model. bioRxiv, 2025.
+        \item \emph{Caduceus: Bi-Directional Equivariant Long-Range DNA Sequence Modeling}. ICML, 2024.
+        \item \emph{Nucleotide Transformer: building and evaluating robust foundation models for human genomics}. Nature Methods, 2024.
+        \item NCBI ClinVar and UCSC Genome Browser hg38 \texttt{analysisSet}, \texttt{phyloP470way}, and \texttt{phastCons470way}.
+    \end{itemize}
+\end{frame}

@@ -1,0 +1,99 @@
+\section{Architecture}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Model architecture and evaluation}
+    \centering
+    \begin{tikzpicture}[
+            box/.style={draw=upbblue, fill=lightblue, rounded corners=3pt, align=center,
+                    minimum height=1.25cm, text width=2.6cm, font=\scriptsize},
+            data/.style={box, draw=upbgrey, fill=lightgrey, minimum height=1.0cm},
+            plan/.style={box, dashed, fill=white},
+            arr/.style={-{Stealth[length=2mm]}, thick, color=upbgrey},
+            lbl/.style={font=\tiny\bfseries, color=upbgrey}]
+
+        % Stage 1: pre-training
+        \node[data] (genome) at (0, 0.62) {\textbf{hg38 genome}\\ train: chr1--20, X, Y};
+        \node[data] (cons)   at (0,-0.62) {\textbf{Conservation}\\ phyloP + phastCons};
+        \node[box]  (sampler) at (3.5,0) {\textbf{Window sampler}\\ 1024 letters\\ RC flip, 15\% masked};
+        \node[box]  (encoder) at (7.0,0) {\textbf{Transformer encoder}\\ 10 layers, 512 wide\\ 32.5M params};
+        \node[box]  (head)    at (10.5,0) {\textbf{MLM head}\\ predicts A/C/G/T\\ conservation-weighted loss};
+
+        \draw[arr] (genome.east) -- ++(0.35,0) |- ([yshift=2mm]sampler.west);
+        \draw[arr] (cons.east) -- ++(0.35,0) |- ([yshift=-2mm]sampler.west);
+        \draw[arr] (sampler) -- (encoder);
+        \draw[arr] (encoder) -- (head);
+
+        % Evaluation
+        \node[data] (clinvar) at (3.5,-2.75) {\textbf{ClinVar variants}\\ test: chr22};
+        \node[box]  (score)   at (7.0,-2.75) {\textbf{Zero-shot score}\\ $\log p(\text{ref}) - \log p(\text{alt})$\\ both strands averaged};
+        \node[box]  (metrics) at (10.5,-2.75) {\textbf{AUROC / AUPRC}\\ vs.\ phyloP baseline};
+        \node[plan] (ft)      at (10.5,-4.35) {\textbf{Supervised arm}\\ frozen Caduceus head};
+
+        \draw[arr] (clinvar) -- (score);
+        \draw[arr] (encoder) -- node[right, font=\tiny, color=upbgrey] {frozen body} (score);
+        \draw[arr] (score) -- (metrics);
+        \draw[arr, dashed] (clinvar.south) |- (ft.west);
+
+        \begin{scope}[on background layer]
+            \node[fit=(genome)(cons)(head), inner sep=5pt, draw=upbblue!40, rounded corners=4pt] (s1) {};
+            \node[fit=(clinvar)(metrics)(ft), inner sep=5pt, draw=upbblue!40, rounded corners=4pt] (s2) {};
+        \end{scope}
+        \node[lbl, anchor=south west] at (s1.north west) {STAGE 1 -- PRE-TRAINING (NO LABELS)};
+        \node[lbl, anchor=north west] at (s2.south west) {EVALUATION -- VARIANT SCORING};
+    \end{tikzpicture}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Architecture details: choosing the model size}
+    \begin{columns}[T]
+        \column{.48\textwidth}
+        \textbf{Parameter count (chosen config)}\\[0.6ex]
+        \scriptsize
+        \begin{tabular}{@{}lrr@{}}
+            \toprule
+            \textbf{Component} & \textbf{Shape} & \textbf{Params} \\
+            \midrule
+            Token embedding & $11 \times 512$ & 5.6K \\
+            Position embedding & $2048 \times 512$ & 1.05M \\
+            Encoder block ($\times 10$) & $4d^2 + 2d \cdot 4d$ & 31.5M \\
+            MLM head & $512 \times 4$ & 2K \\
+            \midrule
+            \textbf{Total} & & \textbf{32.5M} \\
+            \bottomrule
+        \end{tabular}
+
+        \vspace{1.2ex}
+        \normalsize
+        \textbf{Training setup}\\[0.4ex]
+        \scriptsize
+        Pre-LN Transformer, 8 heads $\times$ 64, GELU, dropout 0.1;
+        AdamW, lr $10^{-4}$, 2K warm-up steps then cosine decay;
+        batch 32 windows $\times$ 1024 letters; vocabulary of 11 tokens
+        (A, C, G, T, N, mask, pad, \dots).
+
+        \column{.5\textwidth}
+        \textbf{Pilot: 1 h per size on an A100}\\[0.6ex]
+        \scriptsize
+        \setlength{\tabcolsep}{4.5pt}
+        \begin{tabular}{@{}rrrrrr@{}}
+            \toprule
+            \textbf{Layers} & \textbf{Width} & \textbf{Window} & \textbf{Params} & \textbf{Steps/s} & \textbf{Passes/24h} \\
+            \midrule
+            6 & 384 & 1024 & 11.4M & 5.54 & 10.2 \\
+            \rowcolor{lightblue}
+            \textbf{10} & \textbf{512} & \textbf{1024} & \textbf{32.5M} & \textbf{5.62} & \textbf{5.2} \\
+            12 & 768 & 2048 & 86.5M & 2.80 & 1.9 \\
+            \bottomrule
+        \end{tabular}
+
+        \vspace{1.2ex}
+        \normalsize
+        \textbf{Why 32.5M}\\[0.4ex]
+        \scriptsize
+        \begin{itemize}
+            \item Largest model that still sees the genome \textbf{5 times in 24 h} (5.15 passes).
+            \item 86.5M only sees it 1.9 times: too few for a masked LM to converge.
+            \item 11.4M is smaller than the Caduceus-scale models we compare against.
+        \end{itemize}
+    \end{columns}
+\end{frame}

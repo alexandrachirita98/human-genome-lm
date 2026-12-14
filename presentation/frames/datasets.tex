@@ -1,0 +1,154 @@
+\section{Datasets}
+
+\newcommand{\dsrow}[2]{\textbf{#1} & #2 \\}
+\newenvironment{dstable}{%
+    \scriptsize\renewcommand{\arraystretch}{1.3}%
+    \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.34\linewidth}>{\raggedright\arraybackslash}p{0.6\linewidth}@{}}\toprule}%
+    {\bottomrule\end{tabular}}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Datasets at a glance}
+    \centering
+    \scriptsize
+    \renewcommand{\arraystretch}{1.4}
+    \begin{tabular}{@{}l>{\raggedright\arraybackslash}p{0.3\textwidth}lll@{}}
+        \toprule
+        \textbf{Dataset} & \textbf{Role} & \textbf{Size} & \textbf{Labels} & \textbf{Source} \\
+        \midrule
+        hg38 reference genome & text the model reads (pre-training) & 3.09B letters & none & UCSC \\
+        phyloP + phastCons 470-way & loss weights; baseline to beat & 16.6\,GB & none & UCSC \\
+        ClinVar (GRCh38) & supervised labels and held-out test set & 32,101 test SNVs & 10.4\% pathogenic & NCBI \\
+        TraitGym Mendelian & planned external benchmark & 3,380 variants & 10\% causal & HF Hub \\
+        \bottomrule
+    \end{tabular}
+
+    \vspace{2ex}
+    \raggedright
+    \begin{itemize}
+        \item \textbf{One split for everything:} train on chr1--20, X, Y; validate on chr21; test on chr22. Written once in \texttt{splits.json}, read by both corpus and variant code.
+        \item Each dataset has an analysis notebook in the repo (\texttt{notebooks/data\_analysis\_*.ipynb}).
+    \end{itemize}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Dataset 1: hg38, the human reference genome}
+    \begin{columns}[T]
+        \column{.52\textwidth}
+        \begin{dstable}
+            \dsrow{Version}{UCSC \texttt{analysisSet}: no alternate haplotypes, PAR masked}
+            \dsrow{Sequences}{25 primary (chr1--22, X, Y, M)}
+            \dsrow{Total length}{3,088,286,401 letters}
+            \dsrow{Unknown (N)}{150.6M letters (4.88\%)}
+            \dsrow{Usable}{2.94B letters}
+            \dsrow{Repeats}{soft-masked (lower case), about half of the genome}
+            \dsrow{Storage}{uint8 tokens + bit tracks, 3.6\,GB}
+        \end{dstable}
+
+        \column{.44\textwidth}
+        \textbf{How we use it}
+        \small
+        \begin{itemize}
+            \item Sample random 1024-letter windows; reject windows with $>$5\% N.
+            \item Keep the repeat annotation as a separate track so repeats can be down-weighted.
+            \item Reverse-complement each window with $p=0.5$ (DNA reads the same on both strands).
+            \item 2.5 h of training $\approx$ 0.54 passes over the genome.
+        \end{itemize}
+    \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Dataset 2: evolutionary conservation (phyloP and phastCons)}
+    \begin{columns}[T]
+        \column{.52\textwidth}
+        \begin{dstable}
+            \dsrow{Alignment}{470 species, \emph{both} tracks from the same alignment}
+            \dsrow{phyloP}{per-letter score, $-20$ to $+11.9$; positive = protected by evolution; 11.5\,GB}
+            \dsrow{phastCons}{probability (0--1) of lying in a protected region; 5.1\,GB}
+            \dsrow{Missing}{3.4\% of the genome has no phyloP value ($\approx$100M letters)}
+            \dsrow{Format}{bigWig, read with range requests or locally}
+        \end{dstable}
+
+        \column{.44\textwidth}
+        \textbf{How we use it}
+        \small
+        \begin{itemize}
+            \item \textbf{Loss weight} per letter (GPN-Star recipe):\\[0.5ex]
+                  {\scriptsize $w \propto r \cdot \max(\text{phyloP}, 1) \cdot (\text{phastCons} + 0.1)$,\\
+                  $r = 0.1$ for repeats, 1 otherwise}
+            \item \textbf{Baseline:} phyloP alone is a strong pathogenicity score, and the number to beat.
+        \end{itemize}
+        \vspace{1ex}
+        \muted{The tutorial's \texttt{phyloP241way} URL is a 404 and paired tracks from different alignments; fixed.}
+    \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Dataset 3: ClinVar, the labelled variants}
+    \begin{columns}[T]
+        \column{.52\textwidth}
+        \begin{dstable}
+            \dsrow{Release}{30 Nov 2026 (rebuilt weekly, so the date is pinned)}
+            \dsrow{Assembly}{GRCh38 only (every variant is listed once per assembly)}
+            \dsrow{Variant type}{single-letter changes only (78\% of GRCh38 rows)}
+            \dsrow{Review}{$\geq$1 star (77\% of rows survive)}
+            \dsrow{Labels}{(likely) pathogenic $\to$ 1; (likely) benign $\to$ 0; uncertain and conflicting dropped}
+            \dsrow{Test set}{variants on chr22: 32,101, of which 3,328 pathogenic (10.4\%)}
+        \end{dstable}
+
+        \column{.44\textwidth}
+        \textbf{Test set by consequence}\\[0.5ex]
+        \scriptsize
+        \begin{tabular}{@{}lrr@{}}
+            \toprule
+            \textbf{Consequence} & \textbf{Variants} & \textbf{Pathogenic} \\
+            \midrule
+            missense & 5,373 & 43.8\% \\
+            splice & 7,777 & 11.8\% \\
+            intronic & 3,274 & 1.2\% \\
+            nonsense & 503 & 0.4\% \\
+            other & 15,174 & 0.1\% \\
+            \bottomrule
+        \end{tabular}
+
+        \vspace{1ex}
+        \muted{Labels are lab opinions and can be wrong; ``benign'' often just means ``common''.}
+    \end{columns}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Dataset 4: TraitGym, an external benchmark}
+    \begin{columns}[T]
+        \column{.52\textwidth}
+        \begin{dstable}
+            \dsrow{Benchmark}{\texttt{mendelian\_traits\_matched\_9}}
+            \dsrow{Size}{3,380 variants, 10\% pathogenic}
+            \dsrow{Negatives}{matched 9:1 to be as rare as the positives}
+            \dsrow{Content}{non-coding, splice variants removed}
+            \dsrow{Extras}{pre-computed scores for 60 published models}
+        \end{dstable}
+
+        \vspace{1ex}
+        \small
+        Almost no overlap in variant type with our (mostly coding and splice) ClinVar labels,
+        so it is reported as a \textbf{transfer test}, not a held-out split.
+
+        \column{.44\textwidth}
+        \textbf{Published AUPRC on TraitGym}\\[0.5ex]
+        \scriptsize
+        \begin{tabular}{@{}lr@{}}
+            \toprule
+            \textbf{Model} & \textbf{AUPRC} \\
+            \midrule
+            CADD & 0.694 \\
+            phyloP (241 species) & 0.673 \\
+            GPN-MSA & 0.649 \\
+            Evo 2 (40B) & 0.498 \\
+            Caduceus, HyenaDNA (zero-shot) & $\leq$ 0.100 \\
+            random & 0.100 \\
+            \bottomrule
+        \end{tabular}
+
+        \vspace{1ex}
+        \muted{Simple conservation beats the 40B model; big is not enough.}
+    \end{columns}
+\end{frame}
