@@ -22,8 +22,10 @@ import gc
 import hashlib
 import json
 import math
+import os
+import shutil
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from queue import Queue
 
@@ -36,6 +38,7 @@ from tqdm import tqdm
 
 from .encoders import ENCODERS, canonical, load_encoder, set_trainable
 from .evaluate import BASE_ID, evaluate, format_table
+from .files import sha256
 from .genome import Genome, GenomeConfig, reverse_complement
 from .model import DnaLM, ModelConfig
 from .variants import gene_disjoint_split, load
@@ -391,10 +394,86 @@ def train_arm(
     return model
 
 
+def _sha256(path: str | Path) -> str:
+    """Short content hash of a file or directory, for run identities."""
+    return sha256(path)[:16]
+
+
+def encoder_fingerprint(arm: str, checkpoint: str | None) -> str:
+    """What the encoder's weights are, not where they live.
+
+    Resumed pretraining overwrites ckpt_last.pt in place, so a path would let a
+    retry pair a seed trained on the old weights with seeds trained on the new.
+    """
+    if canonical(arm) == "random":
+        return "random-init"          # weights come from the per-seed RNG
+    if checkpoint and Path(checkpoint).exists():
+        return f"sha256:{_sha256(checkpoint)}"
+    return f"id:{checkpoint or 'default'}"   # Hugging Face hub id
+
+
+def run_identity(args: argparse.Namespace, cfg: HeadConfig) -> dict:
+    """Everything that shapes a seed's head and metrics. A completed seed is
+    reused only by a run with the same identity (ADR 0001)."""
+    return {
+        "arm": canonical(args.arm),
+        "checkpoint": args.checkpoint,
+        "encoder": encoder_fingerprint(args.arm, args.checkpoint),
+        "data_version": _sha256(args.variants),
+        "corpus": _sha256(Path(args.corpus, "index.json")),
+        "eval_extra": {Path(e).stem: _sha256(e) for e in args.eval_extra},
+        "split_col": args.split_col,
+        "label_frac": args.label_frac,
+        "train_settings": asdict(cfg),
+    }
+
+
+class SeedStore:
+    """Completed fine-tuning seeds of one run identity, one directory each.
+
+    A seed directory holds head.pt and rows.json and is published with one
+    rename, so an interrupted seed leaves no directory and is simply rerun.
+    """
+
+    def __init__(self, root: str | Path, tag: str, identity: dict):
+        blob = json.dumps(identity, sort_keys=True).encode()
+        self.key = hashlib.sha256(blob).hexdigest()[:12]
+        self.dir = Path(root) / f"{tag}_{self.key}"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        (self.dir / "identity.json").write_text(json.dumps(identity, indent=2))
+
+    def _seed_dir(self, seed: int) -> Path:
+        return self.dir / f"seed{seed}"
+
+    def rows(self, seed: int) -> list[dict] | None:
+        d = self._seed_dir(seed)
+        if (d / "head.pt").exists() and (d / "rows.json").exists():
+            return json.loads((d / "rows.json").read_text())
+        return None
+
+    def publish(self, seed: int, head: dict[str, torch.Tensor], rows: list[dict]) -> None:
+        final = self._seed_dir(seed)
+        tmp = self.dir / f".seed{seed}.partial"
+        shutil.rmtree(tmp, ignore_errors=True)   # left by an interrupted publish
+        tmp.mkdir()
+        torch.save(head, tmp / "head.pt")
+        (tmp / "rows.json").write_text(json.dumps(rows, indent=2))
+        shutil.rmtree(final, ignore_errors=True)  # an incomplete earlier attempt
+        os.replace(tmp, final)
+
+
+def trained_state(model: VariantClassifier) -> dict[str, torch.Tensor]:
+    """The trained part of the classifier: the head, plus the body parameters
+    that adapter or full mode unfroze."""
+    names = {n for n, p in model.named_parameters() if p.requires_grad}
+    return {k: v.detach().cpu().clone() for k, v in model.state_dict().items() if k in names}
+
+
 def _cache_file_path(
     cache_dir: str | None,
     arm: str,
-    checkpoint: str | None,
+    encoder: str,
+    data_version: str,
     split_col: str,
     window: int,
     pool_bp: int,
@@ -402,14 +481,18 @@ def _cache_file_path(
 ) -> Path | None:
     if not cache_dir:
         return None
-    key = f"{arm}|{checkpoint or 'default'}|{split_col}|w{window}|p{pool_bp}|rc{int(average_rc)}"
+    # The encoder fingerprint and data version, not the checkpoint path: an
+    # overwritten checkpoint or rebuilt variant table must not reuse stale
+    # embeddings.
+    key = (f"{arm}|{encoder}|{data_version}|{split_col}|w{window}|p{pool_bp}"
+           f"|rc{int(average_rc)}")
     digest = hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
     p = Path(cache_dir)
     p.mkdir(parents=True, exist_ok=True)
     return p / f"{arm}_{split_col}_{digest}.pt"
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--arm", required=True, choices=ENCODERS,
                     help="encoder to fine-tune")
@@ -439,7 +522,10 @@ def main() -> None:
     ap.add_argument("--no-bf16", action="store_true")
     ap.add_argument("--no-rc-augment", action="store_true")
     ap.add_argument("--out", default="results/finetune")
-    args = ap.parse_args()
+    ap.add_argument("--seed-store", default="runs/finetune",
+                    help="where each completed seed's head and metric rows are "
+                         "kept, so a retry skips finished seeds")
+    args = ap.parse_args(argv)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     if device == "cuda":
@@ -456,6 +542,21 @@ def main() -> None:
         rc_augment=not args.no_rc_augment,
     )
     amp = cfg.bf16 and device == "cuda"
+
+    # Completed seeds survive an interruption (walltime, node loss) and are
+    # reused by a retry with the same identity; only the rest are trained.
+    tag = f"{args.arm}_{args.mode}_frac{int(round(args.label_frac * 100))}_{args.split_col}"
+    identity = run_identity(args, cfg)
+    store = SeedStore(args.seed_store, tag, identity)
+    seeds = [int(s) for s in args.seeds.split(",")]
+    pending = [s for s in seeds if store.rows(s) is None]
+    done = [s for s in seeds if s not in pending]
+    print(f"seed store {store.dir}: reusing seeds {done or 'none'}, "
+          f"training {pending or 'none'}")
+    if not pending:
+        _write_results(Path(args.out), tag, [r for s in seeds for r in store.rows(s)])
+        return
+
     extract_bs = (
         args.cache_batch_size
         if args.cache_batch_size > 0
@@ -507,48 +608,59 @@ def main() -> None:
         else None
     )
 
+    def pool_frozen(body_seed: int) -> dict[str, tuple[torch.Tensor, torch.Tensor]]:
+        """Pooled [ref, alt] embeddings of every split from one frozen body."""
+        body = load_encoder(args.arm, args.checkpoint, window=args.window, seed=body_seed)
+        clf = VariantClassifier(body, cfg).to(device)
+        cache = {
+            "train": _extract_pooled_cache(
+                clf, full_train_pairs[0], full_train_pairs[1],
+                extract_bs, device, amp, split_name="train",
+            ),
+            "test": _extract_pooled_cache(
+                clf, Tr, Ta, extract_bs, device, amp, split_name="test",
+            ),
+        }
+        if val_pairs is not None:
+            cache["val"] = _extract_pooled_cache(
+                clf, val_pairs[0], val_pairs[1],
+                extract_bs, device, amp, split_name="val",
+            )
+        for name, _, (Er, Ea) in extra_sets:
+            cache[f"extra:{name}"] = _extract_pooled_cache(
+                clf, Er, Ea, extract_bs, device, amp, split_name=name,
+            )
+        del clf, body
+        gc.collect()
+        if device == "cuda":
+            torch.cuda.empty_cache()
+        return cache
+
+    # A frozen body is a fixed feature extractor, so every frozen arm trains
+    # its head on pooled embeddings taken once in eval mode. The random body
+    # is a different extractor per seed: it is pooled per seed, not skipped.
+    # Before ticket 04 it bypassed this path and trained through a body left
+    # in train mode (dropout on, single-strand augmentation), so the random
+    # control differed from Caduceus in more than its weights.
+    use_frozen_cache = cfg.mode == "frozen" and args.label_frac >= 1.0
+    per_seed_body = use_frozen_cache and canonical(args.arm) == "random"
     frozen_cache: dict[str, tuple[torch.Tensor, torch.Tensor]] | None = None
-    hidden_dim: int | None = None
-    if cfg.mode == "frozen" and canonical(args.arm) != "random" and args.label_frac >= 1.0:
+    if use_frozen_cache and not per_seed_body:
         cache_path = _cache_file_path(
-            args.cache_dir, args.arm, args.checkpoint, args.split_col,
+            args.cache_dir, args.arm, identity["encoder"], identity["data_version"],
+            args.split_col,
             cfg.window, cfg.pool_bp, cfg.average_rc,
         )
         if cache_path is not None and cache_path.exists():
             print(f"loading cached frozen embeddings from {cache_path}...", flush=True)
             frozen_cache = torch.load(cache_path, map_location="cpu", weights_only=True)
-            hidden_dim = int(frozen_cache["train"][0].shape[-1])
         else:
             print(
                 f"caching frozen backbone embeddings once across seeds "
                 f"(extract_batch_size={extract_bs})...",
                 flush=True,
             )
-            shared_body = load_encoder(args.arm, args.checkpoint, window=args.window, seed=0)
-            hidden_dim = shared_body.hidden_size
-            tmp_clf = VariantClassifier(shared_body, cfg).to(device)
-            frozen_cache = {
-                "train": _extract_pooled_cache(
-                    tmp_clf, full_train_pairs[0], full_train_pairs[1],
-                    extract_bs, device, amp, split_name="train",
-                ),
-                "test": _extract_pooled_cache(
-                    tmp_clf, Tr, Ta, extract_bs, device, amp, split_name="test",
-                ),
-            }
-            if val_pairs is not None:
-                frozen_cache["val"] = _extract_pooled_cache(
-                    tmp_clf, val_pairs[0], val_pairs[1],
-                    extract_bs, device, amp, split_name="val",
-                )
-            for name, _, (Er, Ea) in extra_sets:
-                frozen_cache[f"extra:{name}"] = _extract_pooled_cache(
-                    tmp_clf, Er, Ea, extract_bs, device, amp, split_name=name,
-                )
-            del tmp_clf, shared_body
-            gc.collect()
-            if device == "cuda":
-                torch.cuda.empty_cache()
+            frozen_cache = pool_frozen(body_seed=0)
             if cache_path is not None:
                 torch.save(frozen_cache, cache_path)
                 print(f"saved frozen embedding cache to {cache_path}", flush=True)
@@ -561,10 +673,15 @@ def main() -> None:
         Ta = np.empty((0, 0), dtype=np.uint8)
         gc.collect()
 
-    all_rows, out = [], Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
+    # Every result row names its run: the identity fields a reader groups by,
+    # with the arm as typed (not canonical) and the seed store key.
+    run_fields = {
+        "arm": args.arm, "mode": args.mode, "run_key": store.key,
+        **{k: identity[k] for k in ("label_frac", "split_col", "checkpoint",
+                                    "encoder", "data_version", "train_settings")},
+    }
 
-    for seed in [int(s) for s in args.seeds.split(",")]:
+    for seed in pending:
         print(f"\n-- arm={args.arm} mode={args.mode} frac={args.label_frac} seed={seed} --")
         if full_train_pairs is not None:
             train_pairs = full_train_pairs
@@ -572,8 +689,14 @@ def main() -> None:
             sub_df = subsample_stratified(train_df, args.label_frac, seed)
             train_pairs = make_pairs(genome, sub_df, cfg.window)[:3]
 
+        if per_seed_body:
+            # Not written to the disk cache: the seed store keeps the result,
+            # and three 32.5M-body caches would cost ~9 GB of home quota.
+            print(f"pooling frozen random body for seed {seed} "
+                  f"(extract_batch_size={extract_bs})...", flush=True)
+            frozen_cache = pool_frozen(body_seed=seed)
         if frozen_cache is not None:
-            assert hidden_dim is not None
+            hidden_dim = int(frozen_cache["train"][0].shape[-1])
             body = DnaLM(ModelConfig(hidden=hidden_dim, layers=1, heads=1, ffn=4, max_len=16))
         else:
             body = load_encoder(args.arm, args.checkpoint, window=args.window, seed=seed)
@@ -586,16 +709,8 @@ def main() -> None:
         )
         rows = evaluate(scores, usable_test)
         print(format_table(rows))
-        for r in rows:
-            all_rows.append({
-                **r,
-                "benchmark": "clinvar_test",
-                "arm": args.arm,
-                "mode": args.mode,
-                "label_frac": args.label_frac,
-                "split_col": args.split_col,
-                "seed": seed,
-            })
+        seed_rows = [{**r, "benchmark": "clinvar_test", **run_fields, "seed": seed}
+                     for r in rows]
 
         for name, edf, epairs in extra_sets:
             escores = predict_pairs(
@@ -605,18 +720,18 @@ def main() -> None:
             erows = evaluate(escores, edf)
             print(f"\n[extra: {name}]")
             print(format_table(erows))
-            for r in erows:
-                all_rows.append({
-                    **r,
-                    "benchmark": name,
-                    "arm": args.arm,
-                    "mode": args.mode,
-                    "label_frac": args.label_frac,
-                    "split_col": args.split_col,
-                    "seed": seed,
-                })
+            seed_rows += [{**r, "benchmark": name, **run_fields, "seed": seed}
+                          for r in erows]
 
-    tag = f"{args.arm}_{args.mode}_frac{int(round(args.label_frac * 100))}_{args.split_col}"
+        store.publish(seed, trained_state(model), seed_rows)
+        print(f"seed {seed} saved to {store.dir}", flush=True)
+
+    _write_results(Path(args.out), tag, [r for s in seeds for r in store.rows(s)])
+
+
+def _write_results(out: Path, tag: str, all_rows: list[dict]) -> None:
+    """One row per seed, benchmark and stratum, from the completed seeds."""
+    out.mkdir(parents=True, exist_ok=True)
     p = out / f"{tag}.json"
     p.write_text(json.dumps(all_rows, indent=2))
     print(f"\nOK: {p}")

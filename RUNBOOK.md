@@ -111,6 +111,7 @@ EXP=conservation sbatch jobs/experiment.sh
 EXP=context-4kb MAX_HOURS=3.0 sbatch jobs/experiment.sh
 sbatch jobs/zeroshot_pretrained.sh
 sbatch jobs/finetune_caduceus.sh
+sbatch jobs/finetune_random.sh            # random-init control, one task per seed
 ```
 
 Experiments are defined in `dnalm/experiments.py`
@@ -128,6 +129,12 @@ Experiments are defined in `dnalm/experiments.py`
 `experiment.sh` keeps the original 50,580-step target, derived from 5.62 steps/s so the cosine LR
 schedule completes, and resumes from `runs/exp-$EXP/ckpt_last.pt` when one
 exists. Resubmitting the same command continues a killed run.
+Each job gets its own `--max-hours` allowance, measured from that job's start;
+`train_hours` in `run.json` is the run's cumulative training time. A resume
+fails before training if the checkpoint is missing, unreadable, or was trained
+with different run settings. Only the per-job settings `max_hours`, `stop_at`
+and `ckpt_every_min` may change, and the corpus may move to another path if
+its `index.json` is identical.
 The context-4kb command gives the longer-window run extra time to reach that
 step target. Checkpoints stay under `runs/`; zero-shot reports for public models
 go to `results/zeroshot/` and frozen Caduceus reports go to `results/finetune/`.
@@ -135,6 +142,39 @@ Submit the zero-shot job after context-4kb finishes if its score is needed.
 
 Main config (from `results/pilot_decision.md`): 10 layers, hidden 512,
 window 1024, batch 32, 32.5M parameters, on an A100-PCIE-40GB.
+
+### Main run
+
+Use `mkdir -p logs` and `sbatch jobs/main.sh start` from the cluster clone
+with the full data. The job warms the page cache by reading all chromosome
+files and both tracks sequentially before training. Each 12-hour allocation
+allows 11.75 trainer hours, with a second stop signal five minutes before
+walltime. After the [manual handoff](#manual-handoff-between-allocations),
+use `sbatch jobs/main.sh resume`. Both modes use `jobs/main.json` and
+`runs/main`. Check the config hash printed by each job.
+
+The fixed 800,000-step cosine schedule takes about 27 hours at the measured
+8.24 steps/s. Verify the actual `train_hours` and `status` in `run.json`.
+Reserve 3 GB for four intermediate snapshots, the final model, the latest
+30-minute recovery checkpoint and a staged write (about 390 MB per file).
+Workstation backups cover the recovery checkpoint and metrics. Copy the
+intermediate snapshots separately to preserve them through a storage loss.
+
+After completion, score the five saved models together on a GPU.
+
+```bash
+python scripts/score_runs.py \
+  --encoder dnalm=runs/main/ckpt_step160000.pt \
+  --encoder dnalm=runs/main/ckpt_step320000.pt \
+  --encoder dnalm=runs/main/ckpt_step480000.pt \
+  --encoder dnalm=runs/main/ckpt_step640000.pt \
+  --encoder dnalm=runs/main/ckpt_final.pt \
+  --out-prefix results/main_curve
+```
+
+Read AUROC and AUPRC by checkpoint path from `results/main_curve.json`.
+For validation loss, use the `val_loss` rows in `runs/main/metrics.jsonl`
+indexed by step. The scorer leaves training fields empty for encoder paths.
 
 ## After a run
 
@@ -145,8 +185,99 @@ window 1024, batch 32, 32.5M parameters, on an A100-PCIE-40GB.
 | Plot results | `python scripts/plot_results.py --results-dir results --out results/plots [--pdf]` |
 | Throughput and genome passes from logs | `python scripts/throughput.py runs/pilot-*` |
 | Profile training steps | `python scripts/profile_step.py --corpus data/corpus_smoke --smoke` |
-| Resume a stopped run | `./run.sh pretrain --out runs/<name> --resume` |
+| Resume a stopped run (same flags as the first job; `--max-hours` may change) | `./run.sh pretrain <same flags> --out runs/<name> --resume` |
+| Check whether a run paused or completed | `cat runs/<name>/run.json` (`status`, `step`, `train_hours`, `final_checkpoint`) |
 | Watch a cluster job | `squeue -u $USER`, then `tail -f logs/dnalm-exp-<jobid>.out` |
+
+### Workstation checkpoint backup and restore
+
+Shared cluster storage holds the fast recovery point. The workstation keeps a
+verified copy on its project disk so that a shared-storage outage does not
+lose the run (`docs/adr/0001-training-recovery.md`). The workstation pulls the
+copy, so an offline workstation never leaves a half-written file on either
+side. Set the source and destination once, using your own ssh config alias
+and paths:
+
+```bash
+export DNALM_BACKUP_RUN='<cluster-alias>:<repo-on-cluster>/runs/main'   # or a local path
+export DNALM_BACKUP_DEST="$HOME/<project-disk>/backups/main"
+```
+
+| Task | Command |
+| --- | --- |
+| Copy if due (two hours of training since the last copy, or a checkpoint saved at a clean pause or completion) | `./run.sh backup push` |
+| Copy now even if not due | `./run.sh backup push --force` |
+| Show the recovery point and kept copies | `./run.sh backup status` |
+| Restore into a clean run directory | `./run.sh backup restore --out runs/main-restored --corpus data/corpus` |
+| Continue training from the restored copy | `./run.sh pretrain --config runs/main-restored/config.json --out runs/main-restored --resume` |
+
+Run `push` from cron every two hours of wall clock while the main run trains,
+for example `0 */2 * * * cd <repo> && .venv/bin/python -m dnalm.backup push`.
+The due check reads the checkpoint's cumulative training time, so gaps between
+allocations do not trigger copies. An unchanged checkpoint is skipped after a
+remote `sha256sum`, without transferring it.
+
+How a copy is published:
+
+1. The checkpoint downloads into a `.staging-*` directory under the destination.
+2. Its sha256 must match the source both before and after the transfer. A
+   mismatch means the transfer broke or `pretrain` replaced `ckpt_last.pt`
+   during the copy. The checkpoint must also load.
+3. The run's `metrics.jsonl` is copied next to it, cut to its last complete
+   line (`pretrain` appends to it while training, so it may run past the
+   checkpoint's step; resume truncates that).
+4. The copy is renamed to `step_<step>/` with `manifest.json`, which holds
+   the training config, the sha256 of the checkpoint, of `metrics.jsonl` and
+   of the corpus `index.json`, and `config.json`.
+5. `recovery_point.json` is rewritten atomically with the step, the training
+   hours and the UTC copy time. Only then is the oldest copy deleted, so two
+   verified copies remain.
+
+A failed, interrupted or unreachable transfer exits non-zero and prints the
+unchanged recovery point. The next `push` removes its staging directory.
+`restore` refuses a non-empty `--out`, a checkpoint or `metrics.jsonl` whose
+sha256 no longer matches, and a `--corpus` whose `index.json` differs from the
+recorded one. It restores the learning curve with the checkpoint, keeps the
+target steps and LR schedule, and drops the copied job's per-job settings
+(`max_hours`, `stop_at`, `ckpt_every_min`): pass `--max-hours` to the resuming
+job as for any other allocation.
+
+### Manual handoff between allocations
+
+The main run continues across jobs by hand: no automatic requeue. One writer
+per run directory, and the same config every time. Each handoff:
+
+1. **Confirm the old job has stopped.** `squeue -u $USER` no longer lists it
+   and `sacct -j <old-id> -o JobID,State,Elapsed,ExitCode` shows a final
+   state. Never submit while the old job may still write the run directory.
+2. **Identify the recovery step.** `cat runs/<name>/run.json`:
+   - `paused` or `complete`: the job saved on its way out; `step` is the
+     recovery step.
+   - `running`: the job died abruptly (node loss, `SIGKILL`, out of memory).
+     The recovery step is the newest periodic checkpoint, the last
+     `[ckpt] step N` line in `logs/<job>.out`. Up to 30 minutes since then
+     are retrained. A leftover `ckpt_last.pt.tmp` is an interrupted save;
+     resume ignores it and the next save overwrites it.
+   - `complete` ends the run: `ckpt_final.pt` is the final model. Do not
+     resubmit.
+3. **Copy it to the workstation** (on the workstation): `./run.sh backup push`.
+   A checkpoint saved at a clean pause or completion is copied at once; after
+   an abrupt stop, `--force` copies the periodic checkpoint. Note the
+   `recovery_point.json` step and time as the last verified workstation
+   recovery point.
+4. **Check the live walltime cap** (`sacctmgr -nP show assoc user=$USER
+   format=maxwall`) and set the job's `--time` and `--max-hours` below it,
+   leaving time for the final checkpoint and validation.
+5. **Resubmit the same command with `--resume`.** In the new log, confirm
+   `✓ resumed from runs/<name>/ckpt_last.pt at step N` with N equal to the
+   step from step 2, then a `[ckpt]` or loss line past N. After an abrupt
+   stop, `[resume] dropped K metrics records past step N` is expected.
+
+If shared storage has lost the run directory, restore the workstation copy
+into a clean directory on the cluster instead (table above), copying the
+backup directory to the cluster first if the restore runs there, then resume
+from that directory. `jobs/recovery_drill.sh` exercises every path above in
+minutes; the last drill is recorded in `results/recovery_drill.md`.
 
 ## Verified UPB runs
 
@@ -158,6 +289,7 @@ window 1024, batch 32, 32.5M parameters, on an A100-PCIE-40GB.
 | 326902 | Public checkpoint zero-shot scoring | `ucsx` | 00:24:00 |
 | 326913 | context-4kb zero-shot scoring | `ucsx` | 00:09:03 |
 | 326747 | Frozen Caduceus, full ClinVar labels, 5 epochs × 3 seeds | `ucsx` | 02:31:43 |
+| 327101, 327102, 327104, 327106 | Recovery drill: pause, resume, restore, resume after `SIGKILL` | `dgxa100` | 00:01:25, 00:01:55, 00:00:22, 00:01:18 |
 
 These jobs completed with exit code `0:0`. The context-4kb training config
 and metrics are in `results/experiment/context-4kb/`. The fine-tuning runtime
@@ -179,4 +311,5 @@ reports every failing gate in one pass.
 | Disk full mid-run | Quota on the filesystem being written | Read the `df -h .` line in the job log; clean old `runs/` |
 | Out of VRAM or RAM on a small local GPU | Batch or window too large | Lower `--batch-size` or `--window`, or use the cluster |
 | Conservation gate skipped | No `data/raw/phyloP.bw` | `bash scripts/download_conservation.sh` |
+| Gate 6 fails with `no data/raw/phyloP.bw` | The weighted loss cannot be gated without the bigWig | Download it, or set `GATE_ALLOW_NO_CONSERVATION=1` to gate only the uniform-loss arm (a laptop without the 15 GiB of tracks) |
 | Gate 7 skipped | No `data/variants/clinvar.parquet` | `./run.sh variants` |
