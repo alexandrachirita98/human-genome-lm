@@ -23,7 +23,7 @@ are the same command.
 | --- | --- |
 | `dnalm/` | Package: genome sampler, model, pretrain, evaluate, finetune, encoders (Caduceus, NTv2) |
 | `scripts/` | Data download and build, scoring, plots, throughput, profiling |
-| `jobs/` | Slurm scripts for pilot, pretraining, public zero-shot and frozen Caduceus |
+| `jobs/` | Slurm scripts for pilot, pretraining, public zero-shot and frozen-head fine-tuning (Caduceus, NTv2, random weights) |
 | `tests/` | Unit tests and stage gates (`gate_all.sh`) |
 | `notebooks/` | Dataset analysis notebooks (see `notebooks/README.md`) |
 | `results/` | `experiments.json`, per-stratum results, `pilot_decision.md`, plots |
@@ -112,6 +112,7 @@ EXP=context-4kb MAX_HOURS=3.0 sbatch jobs/experiment.sh
 sbatch jobs/zeroshot_pretrained.sh
 sbatch jobs/finetune_caduceus.sh
 sbatch jobs/finetune_random.sh            # random-init control, one task per seed
+sbatch jobs/finetune_ntv2.sh              # frozen NTv2 50M head, same settings
 ```
 
 Experiments are defined in `dnalm/experiments.py`
@@ -137,7 +138,7 @@ and `ckpt_every_min` may change, and the corpus may move to another path if
 its `index.json` is identical.
 The context-4kb command gives the longer-window run extra time to reach that
 step target. Checkpoints stay under `runs/`; zero-shot reports for public models
-go to `results/zeroshot/` and frozen Caduceus reports go to `results/finetune/`.
+go to `results/zeroshot/` and frozen-head reports (Caduceus, NTv2, random weights) go to `results/finetune/`.
 Submit the zero-shot job after context-4kb finishes if its score is needed.
 
 Main config (from `results/pilot_decision.md`): 10 layers, hidden 512,
@@ -289,6 +290,8 @@ minutes; the last drill is recorded in `results/recovery_drill.md`.
 | 326902 | Public checkpoint zero-shot scoring | `ucsx` | 00:24:00 |
 | 326913 | context-4kb zero-shot scoring | `ucsx` | 00:09:03 |
 | 326747 | Frozen Caduceus, full ClinVar labels, 5 epochs × 3 seeds | `ucsx` | 02:31:43 |
+| 327171 (tasks 1-3) | Frozen random-weights body, full ClinVar labels, 5 epochs, one seed per task | `ucsx` | 02:25:24, 02:24:53, 02:24:55 |
+| 327859 | Frozen NTv2 50M, full ClinVar labels, 5 epochs × 3 seeds | `dgxa100` | 01:59:26 |
 | 327101, 327102, 327104, 327106 | Recovery drill: pause, resume, restore, resume after `SIGKILL` | `dgxa100` | 00:01:25, 00:01:55, 00:00:22, 00:01:18 |
 
 These jobs completed with exit code `0:0`. The context-4kb training config
