@@ -19,10 +19,11 @@ test -f data/variants/clinvar.parquet
 # LR 1e-3, 1,024-base window). One array task per seed, because each seed
 # pools 1.44M training variants through its own body.
 #
-# Each task writes its seed to runs/finetune and a one-seed
-# results/finetune/random_frozen_frac100_split.json. Once all three finish,
-# rerun with --seeds 1,2,3 (no GPU; it only reuses the stored seeds) to write
-# the three-seed result:
+# Auto extraction chose 512 and exhausted a 40 GB A100 on the first batch.
+# Limit extraction only. Keep each task's summary separate and let the
+# CPU job aggregate the completed seeds from runs/finetune:
 #   sbatch -p haswell -c 2 -t 00:20:00 --dependency=afterok:<array job id> \
 #     --wrap 'source $HOME/envs/dnalm/bin/activate && ./run.sh finetune random --mode frozen --seeds 1,2,3'
-exec ./run.sh finetune random --mode frozen --seeds "${SLURM_ARRAY_TASK_ID:?submit as an array job}"
+seed="${SLURM_ARRAY_TASK_ID:?submit as an array job}"
+exec ./run.sh finetune random --mode frozen --seeds "$seed" \
+  --cache-batch-size 128 --out "runs/finetune/random/seed-$seed"
