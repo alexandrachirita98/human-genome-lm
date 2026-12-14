@@ -50,6 +50,9 @@ class TrainConfig:
     # Wall-clock, so it survives any speed. 30 min bounds what a sudden node
     # loss costs a multi-allocation run (the spec's shared-storage cadence).
     ckpt_every_min: float = 30.0
+    # Zero keeps the short runs' per-checkpoint series. Long runs retain
+    # intermediate snapshots only at fixed multiples, regardless of pauses.
+    snapshot_every_steps: int = 0
     max_hours: float = 0.0            # >0: stop cleanly before THIS job's walltime
     stop_at: int = 0                  # >0: stop cleanly AT this step (resume test)
     use_conservation: bool = True     # the headline A/B
@@ -100,6 +103,8 @@ def _flatten(d: dict, prefix: str = "") -> dict:
 def config_differences(saved: dict, current: dict) -> list[str]:
     """`field: saved -> current` for every run-defining field that differs."""
     a, b = _flatten(saved), _flatten(current)
+    # Older checkpoints saved every periodic checkpoint as a snapshot.
+    a.setdefault("snapshot_every_steps", "0")
     return [f"{k}: {a.get(k, '<absent>')} -> {b.get(k, '<absent>')}"
             for k in sorted(a.keys() | b.keys())
             if k not in ALLOCATION_FIELDS | RELOCATABLE_FIELDS
@@ -349,6 +354,7 @@ class Trainer:
         log = (self.out / "metrics.jsonl").open("a")
         window, tic = [], time.time()
 
+        interval = self.cfg.snapshot_every_steps
         while self.step < self.cfg.steps and not self._stop:
             window.append(self.train_step())
             self.step += 1
@@ -376,9 +382,13 @@ class Trainer:
                 log.write(json.dumps(v) + "\n"); log.flush()
                 tic = time.time()        # don't bill validation to throughput
 
+            if interval and self.step < self.cfg.steps and self.step % interval == 0:
+                self.save(f"step{self.step}")
+
             if (time.time() - self._last_ckpt) / 60 >= self.cfg.ckpt_every_min:
                 self.save("last")
-                self.save(f"step{self.step}")      # keep the eval-curve series
+                if not interval:
+                    self.save(f"step{self.step}")
                 self._last_ckpt = time.time()
                 print(f"[ckpt] step {self.step}", flush=True)
 
@@ -400,8 +410,10 @@ class Trainer:
         # reader, so the outcome is written down explicitly.
         outcome = COMPLETE if self.step >= self.cfg.steps else PAUSED
         self.save("last", outcome)
-        self.save("final" if outcome == COMPLETE else f"step{self.step}",
-                  outcome)
+        if outcome == COMPLETE:
+            self.save("final", outcome)
+        elif not interval:
+            self.save(f"step{self.step}", outcome)
         self._write_record(outcome)
         v = self.validate()
         end = {"done": True, "outcome": outcome, "step": self.step,
