@@ -80,5 +80,6 @@ wandb/
 Thumbs.db
 
 # Notes / working documents (keep out of git)
-docs/
+docs/*
+!docs/adr/
 brainstorming/
