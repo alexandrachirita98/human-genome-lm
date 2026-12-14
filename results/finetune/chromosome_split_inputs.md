@@ -69,4 +69,52 @@ parameters, 2,048-row position table, as `pretrain.py` builds it at a 1,024-base
 window). Each seed draws its own body and is pooled through the same frozen
 embedding path as Caduceus. `tests/test_finetune.py` checks that a random seed
 equals the frozen protocol run on a checkpoint of that seed's untrained body.
-Results: `random_frozen_frac100_split.json` once all three seeds finish.
+Results: `random_frozen_frac100_split.json`, cluster array job 327171 (tasks
+1-3, one seed each, 2026-12-14, COMPLETED, about 2 h 25 min per seed). The rows
+carry `data_version` `f56977139269579f` and `encoder: random-init`.
+
+| Seed | AUROC (95% CI) | AUPRC (95% CI) |
+| --- | --- | --- |
+| 1 | 0.5586 (0.5476-0.5693) | 0.1359 (0.1289-0.1443) |
+| 2 | 0.5573 (0.5460-0.5684) | 0.1314 (0.1249-0.1390) |
+| 3 | 0.5557 (0.5442-0.5670) | 0.1328 (0.1256-0.1406) |
+
+Mean ± SD: AUROC 0.5572 ± 0.0015, AUPRC 0.1334 ± 0.0023. AUPRC is level with
+Caduceus (0.1337), so on this protocol Caduceus's frozen features add little
+beyond what a head learns from an untrained body.
+
+## NTv2 arm
+
+`jobs/finetune_ntv2.sh`: the public NTv2 50M multi-species checkpoint
+(`load_encoder("ntv2")`), frozen, same head settings as above. Cluster job
+327859 (2026-12-14, COMPLETED, 1 h 59 min including embedding extraction; moved
+from the full ucsx queue to dgxa100, same A100 GPU type). The rows carry
+`data_version` `f56977139269579f`.
+
+The first attempt, job 327550, ran out of GPU memory: windows near assembly
+gaps tokenize letter by letter, so a padded batch reached ~800 tokens and
+attention asked for 39 GiB. `NucleotideTransformerEncoder.embed_pool_center`
+now splits such batches under a token budget, and `_prefetch_batches` stops its
+producer thread when the consumer fails, so a crash exits instead of hanging.
+
+| Seed | AUROC (95% CI) | AUPRC (95% CI) |
+| --- | --- | --- |
+| 1 | 0.7598 (0.7503-0.7683) | 0.3964 (0.3789-0.4137) |
+| 2 | 0.7608 (0.7510-0.7691) | 0.3960 (0.3784-0.4132) |
+| 3 | 0.7615 (0.7519-0.7701) | 0.3983 (0.3806-0.4156) |
+
+Mean ± SD by consequence (pos_rate as in the Caduceus table):
+
+| Consequence | AUROC | AUPRC |
+| --- | --- | --- |
+| all | 0.7607 ± 0.0009 | 0.3969 ± 0.0013 |
+| missense | 0.7317 ± 0.0013 | 0.7100 ± 0.0023 |
+| splice | 0.7378 ± 0.0011 | 0.3441 ± 0.0010 |
+| intronic | 0.5876 ± 0.0083 | 0.0300 ± 0.0002 |
+| nonsense | 0.6756 ± 0.0365 | 0.0357 ± 0.0115 |
+| other | 0.5290 ± 0.0103 | 0.0072 ± 0.0000 |
+
+NTv2 is the strongest frozen body here by a wide margin (AUPRC 0.397 against
+0.134 for Caduceus and random weights), though still below phyloP (0.655).
+Zero-shot it was the weakest (AUROC 0.470), so its embeddings carry variant
+signal that its masked-token log-likelihood ratio does not.

@@ -55,12 +55,17 @@ The baseline arm reached 0.630 AUROC on missense variants.
 | Caduceus-ph | Zero-shot | 0.539 | 0.131 (95% CI 0.123–0.140) |
 | NTv2 50M | Zero-shot | 0.470 | 0.096 (95% CI 0.092–0.101) |
 | Caduceus-ph | Frozen backbone, trained head | 0.5857 ± 0.0004 | 0.1337 ± 0.0004 |
+| NTv2 50M | Frozen backbone, trained head | 0.7607 ± 0.0009 | 0.3969 ± 0.0013 |
+| Untrained 32.5M body (random weights) | Frozen backbone, trained head | 0.5572 ± 0.0015 | 0.1334 ± 0.0023 |
 
-Frozen-head figures are mean ± sample standard deviation over three seeds, each trained for five epochs with all training labels. See [per-seed ClinVar metrics](results/finetune/caduceus_frozen_frac100_split.json).
+Frozen-head figures are mean ± sample standard deviation over three seeds, each trained for five epochs with all training labels. Per-seed ClinVar metrics: [Caduceus](results/finetune/caduceus_frozen_frac100_split.json), [NTv2](results/finetune/ntv2_frozen_frac100_split.json), [random weights](results/finetune/random_frozen_frac100_split.json).
 
-The Caduceus zero-shot comparison and the frozen-head run use the same held-out
-chr22 set. The supervised run trains a head on ClinVar labels. phyloP remains
-the strongest overall score (AUROC 0.918, AUPRC 0.655).
+The zero-shot comparisons and the frozen-head runs use the same held-out
+chr22 set. The supervised runs train a head on ClinVar labels. NTv2 scores
+worst zero-shot but best with a trained head: its embeddings carry signal that
+its masked-token probabilities do not. Caduceus with a head barely beats random
+weights on AUPRC. phyloP remains the strongest overall score (AUROC 0.918,
+AUPRC 0.655).
 
 Full results are in [the six-arm summary](results/experiments.json),
 [the consequence breakdown](results/experiments_by_stratum.json),
