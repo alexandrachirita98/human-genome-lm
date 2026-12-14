@@ -134,6 +134,46 @@ def test_variant_classifier_runs_with_ntv2(stub_ntv2: NucleotideTransformerEncod
     assert stub_ntv2.layers[-1].weight.grad is not None
 
 
+class _GapTokenizer(_DummyNTv2Tokenizer):
+    """Spells a 6-mer holding N letter by letter, as the real NTv2 vocabulary does."""
+
+    def __call__(self, seqs, **kw):
+        batch_ids = []
+        for s in seqs:
+            ids = [self.cls_token_id]
+            for i in range(0, len(s), 6):
+                chunk = s[i : i + 6]
+                ids += [8] * len(chunk) if "N" in chunk else [self._vocab.get(chunk, 8)]
+            batch_ids.append(ids)
+        max_len = max(len(x) for x in batch_ids)
+        return {
+            "input_ids": torch.tensor([x + [1] * (max_len - len(x)) for x in batch_ids]),
+            "attention_mask": torch.tensor([[1] * len(x) + [0] * (max_len - len(x)) for x in batch_ids]),
+        }
+
+
+def test_pool_center_splits_gap_batches_without_changing_results():
+    """Job 327550: rows near N runs tokenize letter by letter and padded the
+    whole batch past GPU memory. Chunking must give the unchunked answer."""
+    torch.manual_seed(0)
+    enc = NucleotideTransformerEncoder(_DummyNTv2Model(), _GapTokenizer())
+    acgt = torch.tensor([0, 1, 2, 3, 0, 1] * 4)
+    rows = [acgt.clone() for _ in range(6)]
+    rows[1][:12] = 4          # N run: 12 single-letter tokens
+    rows[4][6:] = 4           # longest row
+    x = torch.stack(rows)
+
+    whole = enc.embed_pool_center(x, pool_bp=12)
+    enc.attn_budget = 2 * 10 * 10       # forces several chunks
+    forward, widths = enc._forward_hidden, []
+    enc._forward_hidden = lambda ids, mask: (widths.append(ids.shape), forward(ids, mask))[1]
+    chunked = enc.embed_pool_center(x, pool_bp=12)
+
+    assert len(widths) > 1 and all(b * t * t <= enc.attn_budget or b == 1 for b, t in widths)
+    assert chunked.shape == (6, enc.hidden_size)
+    assert torch.allclose(whole, chunked, atol=1e-6)
+
+
 def _can_load_hf_ntv2() -> bool:
     try:
         import transformers  # noqa: F401

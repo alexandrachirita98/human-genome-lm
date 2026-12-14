@@ -270,15 +270,44 @@ class NucleotideTransformerEncoder(nn.Module):
         hidden = self._forward_hidden(input_ids, attention_mask)
         return self._expand_slice_to_bases(hidden, input_ids, L, 0, L)
 
+    # Rows x tokens^2 that one forward pass may attend over. A 1,024-base window
+    # is ~171 6-mer tokens, but the tokenizer spells every N (and any 6-mer
+    # holding one) letter by letter, so a window near an assembly gap grows to
+    # ~1,000 tokens and padding drags the whole batch with it. Job 327550 asked
+    # for 39 GiB of attention scores on a 2,048-row batch padded to ~800 tokens.
+    # Ordinary batches stay under this budget and run in one pass, as before.
+    attn_budget: int = 2048 * 256 * 256
+
     def embed_pool_center(self, tokens: torch.Tensor, pool_bp: int) -> torch.Tensor:
         """Return mean-pooled representation over the centered `pool_bp` window directly."""
         _, L = tokens.shape
         c, half = L // 2, pool_bp // 2
         s, e = max(0, c - half), min(L, c + half)
         input_ids, attention_mask = self._tokenize_batch(tokens)
-        hidden = self._forward_hidden(input_ids, attention_mask)
-        center_bases = self._expand_slice_to_bases(hidden, input_ids, L, s, e)
-        return center_bases.mean(dim=1)
+        B, T = input_ids.shape
+        if B * T * T <= self.attn_budget:
+            hidden = self._forward_hidden(input_ids, attention_mask)
+            return self._expand_slice_to_bases(hidden, input_ids, L, s, e).mean(dim=1)
+
+        # Longest rows first, each chunk trimmed to its own longest row (the
+        # tokenizer pads on the right), so long rows cost memory only where
+        # they occur and short rows keep large chunks.
+        lens = attention_mask.sum(dim=1)
+        order = torch.argsort(lens, descending=True)
+        parts, rows = [], []
+        i = 0
+        while i < B:
+            t = int(lens[order[i]])
+            idx = order[i:i + max(1, self.attn_budget // (t * t))]
+            ids, mask = input_ids[idx, :t], attention_mask[idx, :t]
+            hidden = self._forward_hidden(ids, mask)
+            parts.append(self._expand_slice_to_bases(hidden, ids, L, s, e).mean(dim=1))
+            rows.append(idx)
+            i += len(idx)
+        pooled = torch.cat(parts)
+        out = torch.empty_like(pooled)
+        out[torch.cat(rows)] = pooled
+        return out
 
     def logits(self, tokens: torch.Tensor) -> torch.Tensor:
         """Return per-position A/C/G/T logits of shape (B, L, 4)."""

@@ -278,3 +278,20 @@ def test_frozen_random_arm_is_the_frozen_protocol_on_untrained_weights(fx, tmp_p
     rand = overall("random")
     assert rand["arm"] == "random"
     assert (rand["auroc"], rand["auprc"]) == (trained["auroc"], trained["auprc"])
+
+
+def test_prefetch_producer_stops_when_consumer_fails():
+    """Job 327550: a CUDA OOM in the consumer left the producer blocked on a
+    full queue, and the process never exited. The worker must end with it."""
+    import threading
+    from dnalm.finetune import _prefetch_batches
+
+    def endless():
+        while True:
+            yield (torch.zeros(2),)
+
+    before = threading.active_count()
+    with pytest.raises(RuntimeError):
+        for _ in _prefetch_batches(endless(), device="cpu", queue_size=2):
+            raise RuntimeError("simulated OOM")
+    assert threading.active_count() == before

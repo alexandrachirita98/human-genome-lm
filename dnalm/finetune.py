@@ -24,10 +24,10 @@ import json
 import math
 import os
 import shutil
-from concurrent.futures import ThreadPoolExecutor
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from queue import Queue
+from queue import Full, Queue
 
 import numpy as np
 import pandas as pd
@@ -77,7 +77,20 @@ def _prefetch_batches(batches, device: str, queue_size: int = 4):
     """Overlap CPU slice/RC prep + pinned host transfer with GPU forward passes."""
     q: Queue = Queue(maxsize=queue_size)
     sentinel = object()
+    stop = threading.Event()
     use_cuda = device == "cuda"
+
+    def _put(item) -> bool:
+        # A blocking put deadlocks once the consumer is gone: job 327550 hit a
+        # CUDA OOM, the producer sat on a full queue, and interpreter exit
+        # waited on that thread, holding the GPU for hours. Give up on stop.
+        while not stop.is_set():
+            try:
+                q.put(item, timeout=0.1)
+                return True
+            except Full:
+                continue
+        return False
 
     def _producer() -> None:
         try:
@@ -87,14 +100,15 @@ def _prefetch_batches(batches, device: str, queue_size: int = 4):
                         t.pin_memory() if isinstance(t, torch.Tensor) else t
                         for t in item
                     )
-                q.put(item)
+                if not _put(item):
+                    return
         except BaseException as exc:
-            q.put(exc)
+            _put(exc)
         finally:
-            q.put(sentinel)
+            _put(sentinel)
 
-    pool = ThreadPoolExecutor(max_workers=1)
-    pool.submit(_producer)
+    worker = threading.Thread(target=_producer, name="prefetch", daemon=True)
+    worker.start()
     try:
         while True:
             item = q.get()
@@ -107,7 +121,8 @@ def _prefetch_batches(batches, device: str, queue_size: int = 4):
                 for t in item
             )
     finally:
-        pool.shutdown(wait=False)
+        stop.set()
+        worker.join()
 
 
 class VariantClassifier(nn.Module):
