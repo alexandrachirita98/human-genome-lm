@@ -222,7 +222,7 @@ def test_restore_leaves_allocation_settings_to_the_next_job(tmp_path):
     # drill checkpoint cadence; none of them describes the job that resumes.
     run, dest = tmp_path / "run", tmp_path / "ws"
     write_ckpt(run, step=100, elapsed_h=0.0, max_hours=2.5, stop_at=6,
-               ckpt_every_min=1.0)
+               ckpt_every_min=1.0, snapshot_every_steps=200)
     push(run, dest)
     out = tmp_path / "restored"
 
@@ -231,6 +231,7 @@ def test_restore_leaves_allocation_settings_to_the_next_job(tmp_path):
     cfg = pretrain_module._load_train_config(out / "config.json")
     assert (cfg.max_hours, cfg.stop_at, cfg.ckpt_every_min) == (0.0, 0, 30.0)
     assert cfg.steps == 1000                         # the run itself is kept
+    assert cfg.snapshot_every_steps == 200
 
 
 def test_restore_refuses_a_learning_curve_damaged_on_the_workstation(tmp_path):

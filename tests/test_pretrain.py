@@ -178,3 +178,18 @@ def test_resume_accepts_a_relocated_copy_of_the_same_corpus_only(corpus, tmp_pat
         train(other, out, "--steps", 12, "--resume")
     train(moved, out, "--steps", 12, "--resume")
     assert saved_step(out) == 12
+
+
+def test_curve_snapshots_follow_fixed_steps_across_pauses(corpus, tmp_path):
+    out = tmp_path / "run"
+    config = tmp_path / "curve.json"
+    config.write_text(json.dumps({"snapshot_every_steps": 4}))
+    args = ("--config", config, "--steps", 12)
+    train(corpus, out, *args, "--stop-at", 6)
+    assert saved_step(out) == 6
+    assert {p.name for p in out.glob("ckpt_step*.pt")} == {"ckpt_step4.pt"}
+
+    train(corpus, out, *args, "--resume")
+    assert {p.name for p in out.glob("ckpt_step*.pt")} == {
+        "ckpt_step4.pt", "ckpt_step8.pt"}
+    assert [saved_step(out, tag) for tag in ("step4", "step8", "final")] == [4, 8, 12]

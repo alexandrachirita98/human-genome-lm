@@ -143,6 +143,39 @@ Submit the zero-shot job after context-4kb finishes if its score is needed.
 Main config (from `results/pilot_decision.md`): 10 layers, hidden 512,
 window 1024, batch 32, 32.5M parameters, on an A100-PCIE-40GB.
 
+### Main run
+
+Use `mkdir -p logs` and `sbatch jobs/main.sh start` from the cluster clone
+with the full data. The job warms the page cache by reading all chromosome
+files and both tracks sequentially before training. Each 12-hour allocation
+allows 11.75 trainer hours, with a second stop signal five minutes before
+walltime. After the [manual handoff](#manual-handoff-between-allocations),
+use `sbatch jobs/main.sh resume`. Both modes use `jobs/main.json` and
+`runs/main`. Check the config hash printed by each job.
+
+The fixed 800,000-step cosine schedule takes about 27 hours at the measured
+8.24 steps/s. Verify the actual `train_hours` and `status` in `run.json`.
+Reserve 3 GB for four intermediate snapshots, the final model, the latest
+30-minute recovery checkpoint and a staged write (about 390 MB per file).
+Workstation backups cover the recovery checkpoint and metrics. Copy the
+intermediate snapshots separately to preserve them through a storage loss.
+
+After completion, score the five saved models together on a GPU.
+
+```bash
+python scripts/score_runs.py \
+  --encoder dnalm=runs/main/ckpt_step160000.pt \
+  --encoder dnalm=runs/main/ckpt_step320000.pt \
+  --encoder dnalm=runs/main/ckpt_step480000.pt \
+  --encoder dnalm=runs/main/ckpt_step640000.pt \
+  --encoder dnalm=runs/main/ckpt_final.pt \
+  --out-prefix results/main_curve
+```
+
+Read AUROC and AUPRC by checkpoint path from `results/main_curve.json`.
+For validation loss, use the `val_loss` rows in `runs/main/metrics.jsonl`
+indexed by step. The scorer leaves training fields empty for encoder paths.
+
 ## After a run
 
 | Task | Command |
