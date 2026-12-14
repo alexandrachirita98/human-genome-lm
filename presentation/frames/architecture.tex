@@ -27,7 +27,7 @@
         \node[data] (clinvar) at (3.5,-2.75) {\textbf{ClinVar variants}\\ test: chr22};
         \node[box]  (score)   at (7.0,-2.75) {\textbf{Zero-shot score}\\ $\log p(\text{ref}) - \log p(\text{alt})$\\ both strands averaged};
         \node[box]  (metrics) at (10.5,-2.75) {\textbf{AUROC / AUPRC}\\ vs.\ phyloP baseline};
-        \node[plan] (ft)      at (10.5,-4.35) {\textbf{Supervised arm}\\ frozen Caduceus head};
+        \node[plan] (ft)      at (10.5,-4.35) {\textbf{Supervised arm}\\ frozen-body heads};
 
         \draw[arr] (clinvar) -- (score);
         \draw[arr] (encoder) -- node[right, font=\tiny, color=upbgrey] {frozen body} (score);
