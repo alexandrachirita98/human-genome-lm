@@ -15,11 +15,13 @@
 #   sbatch jobs/finetune_main.sh runs/main/ckpt_step160000.pt   # a curve snapshot
 #
 # Unlike the random control, this body is the same for every seed, so one job
-# pools the embeddings once (cached under data/cache/finetune, keyed by the
-# checkpoint's sha256) and trains the three heads on them. Each finished seed
-# is kept under runs/finetune; resubmitting after a walltime kill trains only
-# the seeds that had not finished. A different checkpoint has a different
-# sha256, so its seeds and cache never mix with the final run's.
+# pools the embeddings once and trains the three heads on them. The pooled
+# cache stays in RAM (--cache-dir ""): on disk it is ~3 GB, and home sat at
+# 43 of 50 GB with the main run's checkpoints still growing. Each finished
+# seed is kept under runs/finetune; resubmitting after a walltime kill
+# re-pools once and trains only the seeds that had not finished. A different
+# checkpoint has a different sha256, so its seeds never mix with the final
+# run's.
 set -euo pipefail
 cd "${SLURM_SUBMIT_DIR:?}"
 source "$HOME/envs/dnalm/bin/activate"
@@ -38,4 +40,4 @@ sha256sum "$ckpt"
 # Auto extraction chose 512 for this 32.5M body and exhausted a 40 GB A100
 # (the random arm, same architecture); 128 is the size that arm completed with.
 exec ./run.sh finetune dnalm --checkpoint "$ckpt" --mode frozen \
-  --cache-batch-size 128
+  --cache-batch-size 128 --cache-dir ""
