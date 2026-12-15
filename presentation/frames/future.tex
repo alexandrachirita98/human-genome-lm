@@ -1,47 +1,55 @@
-\section{Future work}
+\section{Conclusions}
 
-% ---------------------------------------------------------------------------
-\begin{frame}{Future work}
-    \begin{columns}[T]
-        \column{.48\textwidth}
-        \textbf{Train longer}
-        \small
-        \begin{itemize}
-            \item Main run: 24 A100-hours, $\approx$5 passes over the genome
-                  (2.5 h only covers 0.54).
-            \item Track validation loss over the longer run to identify a plateau.
-            \item Use the profiled Flash Attention path for longer windows.
-        \end{itemize}
+\begin{frame}{Pre-training improved ClinVar predictions, but phyloP still led overall}
+    \small
+    With the same classifier, pre-training raised AUPRC from 0.1334 to 0.2213.
+    The conservation score phyloP alone reached 0.655.
 
-        \vspace{1ex}
-        \normalsize\textbf{Supervised comparisons}
-        \small
-        \begin{itemize}
-            \item Compare heads trained on 1\%, 10\% and 100\% of ClinVar labels across three seeds.
-            \item Add our own checkpoint to the frozen-head comparison (random weights, Caduceus and NTv2 are done).
-        \end{itemize}
+    \vspace{2ex}
+    \centering
+    % Source: results/finetune/three_way_comparison.md, AUPRC by consequence.
+    \renewcommand{\arraystretch}{1.25}
+    \begin{tabular}{@{}lrrrr@{}}
+        \toprule
+        \textbf{ClinVar subset} & \textbf{Variants} & \textbf{Random weights} & \textbf{Ours} & \textbf{NTv2 50M} \\
+        \midrule
+        All variants & 32,101 & 0.1334 & 0.2213 & \textbf{0.3969} \\
+        Missense & 5,373 & 0.4789 & 0.6107 & \textbf{0.7100} \\
+        Splice & 7,777 & 0.1704 & \textbf{0.3569} & 0.3441 \\
+        \bottomrule
+    \end{tabular}
 
-        \column{.48\textwidth}
-        \textbf{Use models pre-trained by others}
-        \small
-        \begin{itemize}
-            \item Compare against published scores (Evo 2, CADD, GPN-MSA) on TraitGym.
-        \end{itemize}
+    \muted{Mean classifier AUPRC across three seeds on chromosome 22. Compare models within each row.}
 
-        \vspace{1ex}
-        \normalsize\textbf{Better experiments}
-        \small
-        \begin{itemize}
-            \item Test the inherited \texttt{max(phyloP, 1)} floor like the repeat weight.
-            \item Skip letters with no conservation data instead of treating them as unimportant.
-            \item Splice-only test set (SpliceVarDB) to check what the model actually learned.
-        \end{itemize}
-    \end{columns}
+    \vspace{1.5ex}
+    \raggedright
+    NTv2 led on missense variants. Our small lead on splice variants needs an independent test.
 
-    \takeaway{Run longer pre-training, then compare the three initialization strategies on the same ClinVar split.}
+    \takeaway{Uniform and conservation weighting tied at 0.111 zero-shot AUPRC in short runs. Only the conservation model ran for 800,000 steps, reaching 0.971 validation loss and 0.136 AUPRC.}
 \end{frame}
 
-% ---------------------------------------------------------------------------
+\begin{frame}{Which experiments should we run next?}
+    \small
+    \begin{enumerate}
+        \item \textbf{Test whether DNA features add information beyond phyloP.}\\
+        Train the same classifier with phyloP alone, our frozen embeddings alone and both together.
+        Compare AUPRC overall and on missense variants, where we trail NTv2.
+
+        \vspace{1ex}
+        \item \textbf{Check how well the model transfers.}\\
+        Repeat the classifier comparison with 1\% and 10\% of training labels across the same three seeds.
+        Test splice predictions on SpliceVarDB and non-coding predictions on TraitGym.
+
+        \vspace{1ex}
+        \item \textbf{Use the next full training budget to isolate conservation weighting.}\\
+        Train the uniform baseline for 800,000 steps with the same model, data, seed and schedule.
+        Compare zero-shot and classifier AUPRC at the same training step.
+    \end{enumerate}
+
+    \takeaway{Choose the classifier on chromosome 21. On chromosome 22, report the AUPRC difference over phyloP alone with a paired 95\% bootstrap confidence interval.}
+\end{frame}
+
+\section{References}
 \begin{frame}{References}
     \scriptsize
     \begin{itemize}

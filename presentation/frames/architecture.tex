@@ -27,7 +27,7 @@
         \node[data] (clinvar) at (3.5,-2.75) {\textbf{ClinVar variants}\\ test: chr22};
         \node[box]  (score)   at (7.0,-2.75) {\textbf{Zero-shot score}\\ $\log p(\text{ref}) - \log p(\text{alt})$\\ both strands averaged};
         \node[box]  (metrics) at (10.5,-2.75) {\textbf{AUROC / AUPRC}\\ vs.\ phyloP baseline};
-        \node[plan] (ft)      at (10.5,-4.35) {\textbf{Supervised arm}\\ frozen-body heads};
+        \node[plan] (ft)      at (10.5,-4.35) {\textbf{Supervised arm}\\ frozen encoder + classifier};
 
         \draw[arr] (clinvar) -- (score);
         \draw[arr] (encoder) -- node[right, font=\tiny, color=upbgrey] {frozen body} (score);
@@ -91,9 +91,9 @@
         \textbf{Why 32.5M}\\[0.4ex]
         \scriptsize
         \begin{itemize}
-            \item Largest model that still sees the genome \textbf{5 times in 24 h} (5.15 passes).
-            \item 86.5M only sees it 1.9 times: too few for a masked LM to converge.
-            \item 11.4M is smaller than the Caduceus-scale models we compare against.
+            \item Largest model projected to cover the genome \textbf{5 times in 24 h} (5.15 passes).
+            \item The 86.5M model would cover only 1.9 passes.
+            \item The pilot projected 10.2 passes for the smaller 11.4M model.
         \end{itemize}
     \end{columns}
 \end{frame}
