@@ -24,21 +24,19 @@
             32.5M parameters on one A100 (40\,GB)
             \begin{itemize}
                 \item Six short runs used about 15 GPU-hours combined.
-                \item We plan 24 GPU-hours for the main run.
+                \item The main run took 27.82 GPU-hours.
             \end{itemize}
             \vspace{0.5ex}
             \textbf{Track 1 corpus}\\[0.5ex]
-            The first milestone estimated 1.5--3M non-overlapping 1--2\,kb windows from hg38.
+            We sampled 1,024-letter windows from hg38 for 800,000 training steps.
 
             \vspace{0.5ex}
             \textbf{Research question}\\[0.5ex]
-            At a fixed small compute budget, which pre-training choices actually
-            help variant scoring?
+            Which pre-training choices help us identify pathogenic variants?
         \end{beamercolorbox}
     \end{columns}
 
-    \takeaway{The contribution is a \textbf{controlled comparison of pre-training recipes at a fixed small budget},
-    not a state-of-the-art claim.}
+    \takeaway{We compared six recipes at the same compute budget, then trained the conservation model longer and tested it with and without ClinVar labels.}
 \end{frame}
 
 % ---------------------------------------------------------------------------
