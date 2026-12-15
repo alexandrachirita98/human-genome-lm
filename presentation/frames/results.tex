@@ -34,7 +34,7 @@
         \textbf{Arm} & \textbf{Steps} & \textbf{Val loss} $\downarrow$ & \textbf{Perplexity} $\downarrow$ & \textbf{AUROC} $\uparrow$ & \textbf{AUPRC (95\% CI)} $\uparrow$ \\
         \midrule
         baseline          & 50,580 & 1.133 & 3.10 & 0.516 & 0.111 \,{\tiny(0.106--0.117)} \\
-        conservation      & 49,452 & 1.198 & 3.31 & \textbf{0.526} & \textbf{0.111} \,{\tiny(0.106--0.116)} \\
+        conservation      & 49,452 & 1.198 & 3.31 & \textbf{0.526} & 0.111 \,{\tiny(0.106--0.116)} \\
         repeat-ablation   & 49,304 & 1.180 & 3.25 & 0.513 & 0.106 \,{\tiny(0.101--0.111)} \\
         conserved-windows & 50,250 & 1.249 & 3.49 & 0.483 & 0.102 \,{\tiny(0.097--0.107)} \\
         no-rc             & 50,580 & \textbf{1.122} & \textbf{3.07} & 0.517 & 0.108 \,{\tiny(0.104--0.114)} \\
@@ -51,13 +51,13 @@
     \begin{itemize}
         \item \textbf{Every arm learns the sequence:} validation loss 1.12--1.25, well below random (1.39).
         \item The baseline and conservation runs both reached \textbf{0.111 AUPRC}. Both 95\% intervals start at 0.106, just above the 0.104 prevalence.
-        \item As predicted, conservation weights \emph{raise} validation loss: the model spends capacity on conserved letters.
+        \item We took conservation weighting into the main run. It had the highest short-run AUROC (0.526).
     \end{itemize}
     \muted{Test set: 32,101 ClinVar variants on chr22, 10.4\% pathogenic.}
 \end{frame}
 
 % ---------------------------------------------------------------------------
-\begin{frame}{How the six arms learn: validation loss}
+\begin{frame}{Validation loss across the six short runs}
     \pgfplotsset{
         losscurve/.style={
             width=\linewidth, height=5.4cm,
@@ -69,7 +69,7 @@
             xmin=0, xmax=52000,
             axis lines*=left, ymajorgrids, grid style={draw=lightgrey},
             no markers, every axis plot/.append style={line width=0.9pt},
-            legend style={font=\tiny, draw=none, fill=none, at={(0.98,0.98)},
+            legend style={font=\tiny, draw=none, fill=none, at={(0.98,0.91)},
                     anchor=north east, cells={anchor=west}, row sep=0.05ex},
         }}
     \begin{columns}[T]
@@ -124,7 +124,7 @@
         \muted{chr21, every 2,000 steps \quad ($^{\dagger}$validated at 4,096 letters)}
     \end{columns}
 
-    \takeaway{Every arm is flat until 10--12K steps, then breaks downward, and five of six are still falling when the budget ends. Conservation weighting costs validation loss from the first evaluation, not just at the end.}
+    \takeaway{The baseline reached a lower validation loss than the conservation model (1.133 vs. 1.198). Both scored 0.111 AUPRC on ClinVar.}
 \end{frame}
 
 % ---------------------------------------------------------------------------
@@ -202,67 +202,85 @@
 \end{frame}
 
 % ---------------------------------------------------------------------------
-\begin{frame}{Caduceus leads zero-shot AUPRC}
+\begin{frame}{Validation loss over the full 800,000-step main run}
     \centering
-    \scriptsize
-    \renewcommand{\arraystretch}{1.3}
-    \begin{tabular}{@{}lllrrr@{}}
-        \toprule
-        \textbf{Model} & \textbf{Params} & \textbf{Pre-training} & \textbf{AUROC} $\uparrow$ & \textbf{AUPRC (95\% CI)} $\uparrow$ & \textbf{Missense AUROC} \\
-        \midrule
-        Ours (conservation) & 32.5M & hg38, 2.5 h on one A100 & 0.526 & 0.111 \,{\tiny(0.106--0.116)} & 0.620 \\
-        Ours (main run, 44\%) & 32.5M & hg38, 11.75 h on one A100 & \textbf{0.550} & 0.119 \,{\tiny(0.114--0.125)} & 0.632 \\
-        Caduceus-ph (public)          & $\approx$7.7M & hg38 & 0.539 & \textbf{0.131} \,{\tiny(0.123--0.140)} & \textbf{0.677} \\
-        NTv2 50M (public)             & $\approx$56M & 850 genomes & 0.470 & 0.096 \,{\tiny(0.092--0.101)} & 0.548 \\
-        \midrule
-        \color{upbgrey} random            & \color{upbgrey}-- & \color{upbgrey}-- & \color{upbgrey}0.500 & \color{upbgrey}0.104 & \color{upbgrey}0.500 \\
-        \color{upbgrey} phyloP (no model) & \color{upbgrey}-- & \color{upbgrey}-- & \color{upbgrey}0.918 & \color{upbgrey}0.655 \,{\tiny(0.636--0.674)} & \color{upbgrey}0.776 \\
-        \bottomrule
-    \end{tabular}
+    \begin{tikzpicture}
+        \begin{axis}[
+            width=.96\linewidth, height=6cm,
+            xlabel={Training step}, ylabel={Validation loss (nats)},
+            label style={font=\scriptsize}, tick label style={font=\scriptsize},
+            xmin=0, xmax=800000, xtick distance=100000, scaled x ticks=false,
+            xticklabel={\pgfmathprintnumber[fixed,precision=0,1000 sep={,}]{\tick}},
+            ymin=0.95, ymax=1.30, ytick distance=0.05,
+            axis lines*=left, ymajorgrids, grid style={draw=lightgrey},
+        ]
+            % All scheduled evaluations from runs/main/metrics.jsonl, excluding the duplicate completion record.
+            \addplot[upbred, no markers, line width=0.9pt]
+                table[x=step,y=val_loss] {frames/main-validation.dat};
+        \end{axis}
+    \end{tikzpicture}
 
-    \vspace{2ex}
-    \raggedright
-    \small
-    \begin{itemize}
-        \item The neural models use zero-shot LLR on the same 32,101 chr22 variants.
-        \item The 95\% AUPRC intervals for both Caduceus and our conservation model lie above the 0.104 prevalence.
-        \item Our main run, read at its first pause (step 349,490 of 800,000), has the highest AUROC but stays below Caduceus on AUPRC.
-        \item For NTv2, the wrapper aggregates 6-letter token probabilities to score a single letter.
-    \end{itemize}
+    \muted{We evaluated the conservation-weighted model on chromosome 21 every 2,000 steps.}
 
-    \takeaway{Caduceus reaches 0.131 AUPRC. Each neural model trails the phyloP conservation baseline (0.655).}
+    \takeaway{Validation loss fell from 1.266 to 0.991 nats by step 400,000. It fell another 0.020 nats in the second half, finishing at 0.971.}
 \end{frame}
 
 % ---------------------------------------------------------------------------
-\begin{frame}{Frozen NTv2 features beat Caduceus with a trained head}
+\begin{frame}{Zero-shot AUPRC rose from 0.119 to 0.136 during the main run}
     \centering
     \small
-    \renewcommand{\arraystretch}{1.15}
-    \begin{tabular}{@{}llrr@{}}
+    \renewcommand{\arraystretch}{1.25}
+    \begin{tabular}{@{}llrrr@{}}
         \toprule
-        \textbf{Model} & \textbf{Scoring method} & \textbf{AUROC} & \textbf{AUPRC} \\
+        \textbf{Model} & \textbf{Pre-training} & \textbf{AUROC} & \textbf{AUPRC (95\% CI)} & \textbf{Missense AUROC} \\
         \midrule
-        Our conservation arm & Zero-shot & 0.526 & 0.111 \\
-        Caduceus-ph & Zero-shot & 0.539 & 0.131 \\
-        NTv2 50M & Zero-shot & 0.470 & 0.096 \\
+        Ours, short run & 2.50 h & 0.526 & 0.111 (0.106--0.116) & 0.620 \\
+        Ours, step 349,490 & 11.75 h & 0.550 & 0.119 (0.114--0.125) & 0.632 \\
+        Ours, step 800,000 & 27.82 h & \textbf{0.583} & \textbf{0.136} (0.130--0.143) & 0.651 \\
         \midrule
-        Random weights (32.5M) & Frozen backbone, trained head & $0.5572 \pm 0.0015$ & $0.1334 \pm 0.0023$ \\
-        Caduceus-ph & Frozen backbone, trained head & $0.5857 \pm 0.0004$ & $0.1337 \pm 0.0004$ \\
-        NTv2 50M & Frozen backbone, trained head & $\mathbf{0.7607 \pm 0.0009}$ & $\mathbf{0.3969 \pm 0.0013}$ \\
+        Caduceus-ph & hg38 & 0.539 & 0.131 (0.123--0.140) & \textbf{0.677} \\
+        NTv2 50M & 850 genomes & 0.470 & 0.096 (0.092--0.101) & 0.548 \\
         \midrule
-        phyloP & Conservation score & 0.918 & 0.655 \\
+        Random ranking & -- & 0.500 & 0.104 & 0.500 \\
+        phyloP & -- & 0.918 & 0.655 (0.636--0.674) & 0.776 \\
         \bottomrule
     \end{tabular}
 
-    \vspace{0.5ex}
+    \vspace{1.5ex}
     \raggedright
-    \small
-    \begin{itemize}
-        \item Each frozen body feeds the same classifier, trained for five epochs per seed on all ClinVar training labels.
-        \item NTv2 is weakest zero-shot but strongest with a head; Caduceus barely beats random weights on AUPRC.
-        \item Mean $\pm$ sample SD over three seeds; all rows use the same 32,101 chr22 variants.
-    \end{itemize}
-    \muted{One A100 per arm, including embedding extraction: Caduceus 02:31:43, NTv2 01:59:26, random weights $\approx$02:25 per seed.}
+    We scored the same 32,101 ClinVar variants on chromosome 22 without training a classifier.
+    Our main run covered the equivalent of 8.32 genome passes and finished at 0.971 validation loss.
 
-    \takeaway{A trained head on frozen NTv2 reaches 0.397 AUPRC, about 3$\times$ Caduceus; phyloP still leads (0.655).}
+    \takeaway{Our final model scored 0.005 higher than Caduceus on AUPRC. Their confidence intervals overlap, and Caduceus still leads on missense AUROC.}
+\end{frame}
+
+% ---------------------------------------------------------------------------
+\begin{frame}{Pre-training raised AUPRC from 0.1334 to 0.2213 with a trained classifier}
+    \small
+    We froze each encoder and trained the same classifier for five epochs using all ClinVar training labels.
+    The test set contains 32,101 variants on chromosome 22.
+
+    \vspace{2ex}
+    \centering
+    \renewcommand{\arraystretch}{1.35}
+    \begin{tabular}{@{}lrrr@{}}
+        \toprule
+        \textbf{Encoder} & \textbf{Zero-shot AUPRC} & \textbf{Classifier AUROC} & \textbf{Classifier AUPRC} \\
+        \midrule
+        Random weights (32.5M) & -- & $0.5572 \pm 0.0015$ & $0.1334 \pm 0.0023$ \\
+        Ours (32.5M) & 0.136 & $0.6793 \pm 0.0015$ & $0.2213 \pm 0.0003$ \\
+        Caduceus-ph & 0.131 & $0.5857 \pm 0.0004$ & $0.1337 \pm 0.0004$ \\
+        NTv2 50M & 0.096 & $\mathbf{0.7607 \pm 0.0009}$ & $\mathbf{0.3969 \pm 0.0013}$ \\
+        \bottomrule
+    \end{tabular}
+
+    \vspace{1ex}
+    \muted{Classifier scores show the mean and sample standard deviation across three seeds.}
+
+    \vspace{1.5ex}
+    \raggedright
+    NTv2 ranked last among these pre-trained models without labels and first with a classifier.
+    The phyloP conservation score still led overall at 0.655 AUPRC.
+
+    \takeaway{Our pre-trained encoder gained 0.0879 AUPRC over the same architecture with random weights.}
 \end{frame}
