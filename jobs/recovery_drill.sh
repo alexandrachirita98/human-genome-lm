@@ -8,7 +8,7 @@
 #SBATCH --output=logs/%x-%j.out
 #SBATCH --signal=B:TERM@120
 
-# Recovery drill (ticket 05): a smoke-size model that checkpoints every minute
+# Recovery drill: a smoke-size model that checkpoints every minute
 # (jobs/recovery_drill.json), so a pause, an abrupt stop or a restore runs on
 # the real launch path in minutes and with a few MB of disk.
 #

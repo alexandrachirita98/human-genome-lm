@@ -93,7 +93,7 @@ def test_pool_window_is_narrower_than_the_sequence():
 
 
 @pytest.mark.skipif(not Path(CORPUS, "index.json").exists(),
-                    reason="stage 2 corpus required")
+                    reason="corpus required")
 def test_make_pairs_differs_in_exactly_one_position():
     """The ref/alt pair must differ at the CENTRE and nowhere else.
 
@@ -253,7 +253,7 @@ def test_changed_run_does_not_reuse_previous_seeds(fx, monkeypatch, change):
     assert trained == [1], f"changed {change} but reused the old seed"
 
 
-# ── random-initialization control (ticket 04) ───────────────────────────────
+# ── random-initialization control ───────────────────────────────────────────
 
 def test_frozen_random_arm_is_the_frozen_protocol_on_untrained_weights(fx, tmp_path):
     """The random control must differ from the other frozen arms only in its

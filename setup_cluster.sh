@@ -46,8 +46,8 @@ fi
 source "$ENV_DIR/bin/activate"
 python -m pip install -q --upgrade pip
 
-# IMPORTANT: The CUDA wheel, from PyTorch's index. NOT requirements.txt, which is the
-#    notebook environment and pins no torch at all.
+# The CUDA wheel, from PyTorch's index, not requirements.txt: that file
+# describes the notebook environment and pins no torch at all.
 echo "→ installing torch ($CUDA_TAG)"
 python -m pip install -q torch --index-url "https://download.pytorch.org/whl/$CUDA_TAG"
 
@@ -85,7 +85,7 @@ print(f"  corpus: {len(idx['chroms'])} chroms, {tot:,} bases, repeat_frac {rf:.3
 assert rf > 0.20, f"IMPORTANT: repeat fraction {rf:.3f}: the FASTA was uppercased"
 PY
 else
-  echo "  (no corpus yet: phase A builds it)"
+  echo "  (no corpus yet: ./run.sh corpus builds it)"
 fi
 
 echo

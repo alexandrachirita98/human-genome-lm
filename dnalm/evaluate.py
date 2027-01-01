@@ -6,7 +6,9 @@ import pandas as pd
 import torch
 from sklearn.metrics import roc_auc_score, average_precision_score
 
-from .genome import Genome, GenomeConfig, MASK_TOKEN, reverse_complement
+from .genome import (Genome, GenomeConfig, MASK_TOKEN, RC_PROFILE_CHANNELS,
+                     reverse_complement)
+from .msa import blind_reference_rows
 
 BASE_ID = {"A": 0, "C": 1, "G": 2, "T": 3}
 
@@ -27,15 +29,21 @@ def zero_shot_llr(model, genome: Genome, variants: pd.DataFrame,
     model.eval().to(device)
     half = window // 2
     out = np.full(len(variants), np.nan, dtype=np.float64)
+    # The msa-input arm also reads the alignment, and its reference row has to
+    # be blinded exactly as training blinds it. A mismatch between the two is
+    # the classic train/test skew: trains beautifully, scores at chance.
+    use_msa = getattr(genome, "msa", None) is not None
 
     for lo in range(0, len(variants), batch_size):
         chunk = variants.iloc[lo:lo + batch_size]
-        seqs, refs, alts, ok = [], [], [], []
+        seqs, refs, alts, ok, profs = [], [], [], [], []
         for _, v in chunk.iterrows():
             # ClinVar pos is 1-based; our arrays are 0-based.
             p0 = int(v.pos) - 1
             start = p0 - half
             t = genome.fetch(v.chrom, start, start + window).copy()
+            if use_msa:
+                profs.append(genome.msa.profile(v.chrom, start, start + window))
             if t[half] % 6 != BASE_ID.get(v.ref, -1):
                 ok.append(False)       # reference mismatch: wrong build, or an
                 seqs.append(t); refs.append(0); alts.append(0)   # indel slipped in
@@ -45,17 +53,37 @@ def zero_shot_llr(model, genome: Genome, variants: pd.DataFrame,
             refs.append(BASE_ID[v.ref]); alts.append(BASE_ID[v.alt])
             ok.append(True)
 
+        # caduceus and ntv2 take tokens only, so the kwarg is passed only when
+        # there is a profile to pass.
+        kw, rc_kw = {}, {}
+        if use_msa:
+            chroms = {str(c) for c in chunk.chrom}
+            if len(chroms) > 1:
+                raise ValueError(f"batch spans {sorted(chroms)}; the species "
+                                 f"count is per chromosome")
+            n_sp = genome.msa.n_species(chroms.pop())
+            pr = np.stack(profs)
+            blind_reference_rows(pr, half, n_sp, np.asarray(refs))
+            kw["profile"] = torch.from_numpy(pr).to(device)
+
         x = torch.from_numpy(np.stack(seqs)).to(device)
-        logp = torch.log_softmax(model.logits(x).float(), dim=-1)[:, half, :]
+        logp = torch.log_softmax(
+            model.logits(x, **kw).float(), dim=-1)[:, half, :]
         if average_rc:
             xrc = torch.from_numpy(
                 reverse_complement(np.stack(seqs))).to(device)
-            # WARNING: Reversal sends index i to (window - 1 - i), so the
-            # variant does NOT stay at `half` unless the window is odd. Get
-            # this wrong and you score the NEIGHBOURING base on the reverse
-            # strand: a silent bug that just degrades every RC-averaged score.
+            if use_msa:
+                # Same reversal as the sampler's augmentation: reverse the
+                # positions and complement the four base channels.
+                rc_kw["profile"] = torch.from_numpy(
+                    pr[:, ::-1][:, :, RC_PROFILE_CHANNELS].copy()).to(device)
+            # Reversal sends index i to (window - 1 - i), so the variant stays
+            # at `half` only when the window is odd. Reusing `half` here scores
+            # the neighbouring base on the reverse strand, which degrades every
+            # RC-averaged score without raising anything.
             rc_pos = window - 1 - half
-            lrc = torch.log_softmax(model.logits(xrc).float(), dim=-1)[:, rc_pos, :]
+            lrc = torch.log_softmax(
+                model.logits(xrc, **rc_kw).float(), dim=-1)[:, rc_pos, :]
             # The complement swaps A<->T (0<->3) and C<->G (1<->2), so reindex
             # before averaging.
             logp = (logp + lrc[:, [3, 2, 1, 0]]) / 2
@@ -89,8 +117,8 @@ def evaluate(scores, variants: pd.DataFrame, *, n_boot: int = 1000,
              strata: str = "consequence", min_n: int = 30) -> list[dict]:
     """Stratified metrics, one row per stratum plus 'all'.
 
-    IMPORTANT: Never returns a bare global number: pos_rate travels with every
-    AUPRC, because an AUPRC of 0.18 is state of the art when positives are rare.
+    Never returns a bare global number: every AUPRC is reported with its
+    pos_rate, since an AUPRC of 0.18 can be strong when positives are rare.
     """
     df = variants.assign(score=np.asarray(scores, dtype=float)).dropna(subset=["score"])
     rows = []

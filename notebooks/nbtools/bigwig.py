@@ -55,8 +55,7 @@ class RemoteBigWig:
         bw.values("chr22", 20_000_000, 20_000_010)
 
     Coordinates are 0-based half-open, like BED and like pyBigWig. Positions
-    with no data in the file come back as NaN, which is not the same as zero
-    and the distinction matters: see the notebook.
+    with no data in the file come back as NaN, which is not the same as zero.
     """
 
     def __init__(self, url: str):
@@ -182,8 +181,8 @@ class RemoteBigWig:
         """Per-position values over [start, end), 0-based half-open.
 
         Positions the file says nothing about are NaN, matching pyBigWig's
-        behaviour. Callers decide what absence means; the notebook argues that
-        for phyloP it is "no alignment here", not "no constraint here".
+        behaviour. Callers decide what absence means: for phyloP it reads as
+        "no alignment here" rather than "no constraint here".
         """
         if chrom not in self.chroms():
             raise KeyError(f"{chrom} not in this bigWig "

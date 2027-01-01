@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """ClinVar variant_summary.txt.gz -> data/variants/clinvar.parquet
 
-Filters (stage 7.1):
+Filters:
   * SNVs only                          -- indels are out of scope
   * review_stars >= 1                  -- 0-star is one unreviewed submission
   * pathogenic|likely pathogenic -> 1
   * benign|likely benign         -> 0
-  * "uncertain significance"     -> DISCARDED. Nobody knows the answer, so it
-                                    cannot be a label.
+  * "uncertain significance"     -> dropped; it carries no label
 """
 from __future__ import annotations
 

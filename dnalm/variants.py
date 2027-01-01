@@ -45,10 +45,9 @@ def gene_disjoint_split(df: pd.DataFrame, test_frac: float = 0.15,
 def load_traitgym(path="data/variants/traitgym.parquet") -> pd.DataFrame:
     """Non-coding variants.
 
-    WARNING: Label this a TRANSFER TEST, not a held-out split. Our ClinVar
-    training labels are overwhelmingly coding and splice; TraitGym is non-coding
-    with splice removed. That is a distribution shift, and calling it a held-out
-    split would be wrong in the paper.
+    Report this as a transfer test rather than a held-out split: the ClinVar
+    training labels are overwhelmingly coding and splice, while TraitGym is
+    non-coding with splice removed, so the two differ in distribution.
     """
     p = Path(path)
     if not p.exists():

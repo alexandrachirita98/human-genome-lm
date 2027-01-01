@@ -12,7 +12,7 @@ Activate `.venv` first (`run.sh` warns if no venv is active).
 OMP_NUM_THREADS=2 python -m pytest -q                         # unit tests; data-dependent ones skip
 python -m pytest tests/test_genome.py -q                      # one file
 python -m pytest tests/test_model.py::test_name -q            # one test
-./run.sh gates                                                # all 8 stage gates, ~2 min, CPU
+./run.sh gates                                                # all 9 stage gates, ~2 min, CPU
 CORPUS=data/corpus ./tests/gate_all.sh                        # gates against the real corpus
 OMP_NUM_THREADS=2 ./run.sh pretrain --smoke --no-conservation --corpus data/corpus_smoke --out runs/local-smoke
 ./run.sh zeroshot runs/<run>/ckpt_last.pt                     # or: caduceus | ntv2=HF_ID

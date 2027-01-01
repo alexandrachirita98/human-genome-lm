@@ -94,7 +94,7 @@ cluster (SLURM) jobs and troubleshooting are in [RUNBOOK.md](RUNBOOK.md).
 | `dnalm/` | Package: genome sampler, model, pretraining, evaluation, fine-tuning, encoder wrappers |
 | `scripts/` | Data download and build, scoring, plots, throughput and profiling |
 | `jobs/` | SLURM job scripts |
-| `tests/` | Unit tests and the eight stage gates |
+| `tests/` | Unit tests and the nine stage gates |
 | `notebooks/` | One analysis notebook per dataset ([guide](notebooks/README.md)) |
 | `results/` | Experiment results, pilot decision, plots |
 

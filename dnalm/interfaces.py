@@ -1,7 +1,8 @@
-"""The four contracts. Agreed up front, changed only by consensus.
+"""The four contracts between the pipeline stages.
 
 Nothing here has an implementation. Each real module imports the protocol it
-implements, so a signature drift is a type error, not a surprise at scoring time.
+implements, so signature drift is a type error rather than a surprise at
+scoring time. Changing a signature means updating every implementation.
 """
 from __future__ import annotations
 
@@ -10,7 +11,7 @@ from typing import Protocol, Literal, TypedDict
 import numpy as np
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 1. The genome sampler            (owner: C  →  everyone)
+# 1. The genome sampler
 # ─────────────────────────────────────────────────────────────────────────────
 Split = Literal["train", "val", "test"]
 
@@ -35,7 +36,7 @@ class GenomeSampler(Protocol):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 2. The model's embed / logits calls   (owner: A  →  B, D)
+# 2. The model's embed / logits calls
 # ─────────────────────────────────────────────────────────────────────────────
 class DnaEncoder(Protocol):
     """The body. Two calls, plus which modules stage 2 may adapt; nothing
@@ -58,7 +59,7 @@ class DnaEncoder(Protocol):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 3. The variants table             (owner: D  →  B)
+# 3. The variants table
 # ─────────────────────────────────────────────────────────────────────────────
 class VariantRow(TypedDict):
     """One row. These column names are frozen: downstream code indexes them."""
@@ -75,13 +76,13 @@ class VariantRow(TypedDict):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 4. The evaluator                  (owner: D  →  everyone)
+# 4. The evaluator
 # ─────────────────────────────────────────────────────────────────────────────
 class MetricsRow(TypedDict):
     stratum: str        # "all" or a consequence category
     n: int
     n_pos: int
-    # IMPORTANT: AUPRC is meaningless without this printed next to it
+    # AUPRC is not interpretable without this printed next to it
     pos_rate: float
     auroc: float
     auprc: float

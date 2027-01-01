@@ -113,7 +113,7 @@ def test_scaling_all_weights_leaves_the_loss_unchanged():
 def test_weighted_loss_emphasises_high_weight_positions():
     logits = torch.zeros(1, 2, 4)
     logits[0, 0, 0] = 10.0          # position 0: confident and CORRECT
-    logits[0, 1, 1] = 10.0          # position 1: confident and WRONG
+    logits[0, 1, 1] = 10.0          # position 1: confident and wrong
     targets = torch.tensor([[0, 0]])
     low = weighted_mlm_loss(logits, targets, torch.tensor([[10.0, 0.1]])).item()
     high = weighted_mlm_loss(logits, targets, torch.tensor([[0.1, 10.0]])).item()
@@ -131,7 +131,7 @@ def test_all_ignored_returns_zero_and_still_backprops():
 
 # ── plumbing ─────────────────────────────────────────────────────────────────
 def test_embed_and_logits_shapes():
-    """The DnaEncoder contract from stage 1."""
+    """The DnaEncoder contract."""
     m = DnaLM(TINY)
     x = torch.randint(0, 4, (3, 128))
     assert m.embed(x).shape == (3, 128, 64)
@@ -158,8 +158,8 @@ def test_padding_does_not_leak_into_real_positions():
     embeddings are bit-identical; if it is not, they differ by ~2.7 on this
     tiny model, so the check is decisive rather than marginal.
 
-    Why it matters: stage 4's fetch() pads every window that runs off a
-    chromosome end, and stage 8 pads every variant near one. Unmasked padding
+    Genome.fetch() pads every window that runs off a chromosome end, and
+    zero-shot scoring pads every variant near one. Unmasked padding
     makes those embeddings depend on how much padding they happened to get."""
     torch.manual_seed(0)
     m = DnaLM(TINY).eval()
@@ -194,7 +194,7 @@ def test_save_load_roundtrip_is_exact(tmp_path):
 
 
 def test_loaded_config_round_trips(tmp_path):
-    """Stage 8 loads checkpoints with strict=False. If cfg does not round-trip,
+    """Zero-shot scoring loads checkpoints with strict=False. If cfg does not round-trip,
     the three arms get silently different architectures and the comparison is
     void."""
     cfg = ModelConfig(hidden=128, layers=3, heads=4, ffn=256, max_len=256)

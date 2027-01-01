@@ -50,7 +50,7 @@ def test_random_scores_are_about_half():
 
 
 def test_pos_rate_is_on_every_row():
-    """IMPORTANT: An AUPRC without its pos_rate is not a result."""
+    """An AUPRC without its pos_rate is not interpretable."""
     df = frame()
     rows = evaluate(np.random.default_rng(0).random(len(df)), df, n_boot=20)
     assert all("pos_rate" in r for r in rows)

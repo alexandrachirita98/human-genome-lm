@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Prove the conservation bigWigs are COMPLETE, not merely openable.
+"""Check that the conservation bigWigs are complete, not merely openable.
 
-🔴 A truncated bigWig opens fine and returns zeros. Zeros are a plausible
-   conservation track, so this failure silently turns phase E's headline
-   experiment into a clean-looking null result. Check the content, not the file.
+A truncated bigWig still opens and returns zeros, and zeros are a plausible
+conservation track, so the conservation arm would train on nothing and come
+back as a clean-looking null result. This checks the content, not the file.
 
-Re-run this every time a download is interrupted.
+Re-run after any interrupted download.
 """
 from __future__ import annotations
 
@@ -23,24 +23,23 @@ PROBES = [("chr1", 100_000_000), ("chr7", 50_000_000), ("chr17", 40_000_000),
 
 PROBE_BP = 10_000
 
-# The non-zero floor is PER TRACK, because the two tracks are not shaped alike
-# and one global constant makes a healthy file fail.
+# The non-zero floor is per track: the two tracks are not shaped alike, and one
+# global constant fails a healthy file.
 #
 # phyloP is a continuous log-ratio: nearly every aligned position carries some
 # value, so a mid-arm 10 kb window really is ~99% non-zero.
 #
-# phastCons is a probability that is EXACTLY 0.000 at its 25th, 50th AND 75th
-# percentile: ~91% of the genome scores near zero (stage 3.1 measured this, and
-# it is why the weight formula carries a `+ 0.1`). Mid-arm probes are gene-rich
-# so they run richer than that, but 30-75% non-zero is the healthy range, not a
-# symptom. Demanding >50% here fails a complete file depending on which
-# interval you happen to probe.
+# phastCons is a probability that is 0.000 at its 25th, 50th and 75th
+# percentile: roughly 91% of the genome scores near zero, which is why the
+# weight formula in conserve.py carries a `+ 0.1`. Mid-arm probes are gene-rich
+# and run richer than that, but 30-75% non-zero is still healthy. A >50% floor
+# here would fail a complete file depending on which interval it probed.
 MIN_FRAC_NONZERO = {"phyloP": 0.90, "phastCons": 0.05}
 
-# What truncation actually looks like: a bigWig whose data section is cut off
-# returns flat zeros (or all-NaN), not a distribution. So for the sparse track
-# the real question is "is there graded signal here at all", which a run of
-# identical values answers no matter how sparse the track legitimately is.
+# A bigWig whose data section is cut off returns flat zeros (or all-NaN) rather
+# than a distribution. For the sparse track the question is therefore whether
+# there is graded signal at all, which a run of identical values answers however
+# sparse the track legitimately is.
 MIN_DISTINCT = 5
 
 # The signed-phyloP probe: one 100 kb window that must contain both a

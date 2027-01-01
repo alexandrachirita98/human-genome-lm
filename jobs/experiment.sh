@@ -38,6 +38,18 @@ OUT="runs/exp-$EXP"
 FLAGS=$(python -m dnalm.experiments flags "$EXP")
 HOURS=$(python -m dnalm.experiments hours "$EXP")
 
+# The msa-input arm reads an alignment track the other arms do not need. Without
+# it the run would start, sample MISSING everywhere and report the result as an
+# alignment arm.
+if [[ "$FLAGS" == *--msa* ]]; then
+  test -f data/msa/index.json || {
+    echo "NO MSA TRACK at $(pwd)/data/msa/index.json"
+    echo "  scripts/download_msa.sh data/msa chr21 chr22"
+    echo "  python scripts/build_msa.py --maf data/msa/chr21.maf.gz --chrom chr21"
+    exit 1
+  }
+fi
+
 # The LR schedule is a cosine over --steps, so --steps must be REACHABLE or the
 # run never anneals and trains at constant peak LR. 5.62 steps/s is what the
 # OLD code ran at, so this gives 50,580 steps: the budget the first five arms

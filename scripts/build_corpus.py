@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """hg38 FASTA -> one uint8 memmap per chromosome, plus a JSON index.
 
-IMPORTANT: Preserves soft-masking. Lowercase bases become tokens 6-9, which IS the
-   repeat annotation. Never collapse them onto 0-3.
+Soft-masking is preserved: lowercase bases become tokens 6-9, which carry the
+repeat annotation. Collapsing them onto 0-3 discards it.
 """
 from __future__ import annotations
 

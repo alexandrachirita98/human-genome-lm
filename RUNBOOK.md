@@ -12,7 +12,7 @@ are the same command.
 1. Download hg38 (soft-masked) and the phyloP / phastCons 470-way bigWigs.
 2. Build the uint8 memmap corpus and the conserved-window index.
 3. Build the ClinVar variants table.
-4. Run the eight stage gates.
+4. Run the nine stage gates.
 5. Pretrain: the pilot, then the delta-step experiments.
 6. Score runs zero-shot against the phyloP baseline; optionally fine-tune.
 7. Plot results.
@@ -85,9 +85,9 @@ Activate the venv first; `run.sh` warns if none is active.
 | `./run.sh corpus` | Build the memmap corpus from hg38 into `data/corpus/` |
 | `./run.sh conserved-index` | Build the conserved-window index |
 | `./run.sh variants` | Build the ClinVar table in `data/variants/` |
-| `./run.sh gates` | All eight stage gates in dependency order (~2 min, no GPU) |
+| `./run.sh gates` | All nine stage gates in dependency order (~2 min, no GPU) |
 | `./run.sh pretrain [args]` | Stage-1 pretraining (`python -m dnalm.pretrain`) |
-| `./run.sh zeroshot CKPT\|ENCODER [split]` | Zero-shot LLR on variants plus the phyloP baseline. Takes a `.pt` file, `caduceus`, or `ntv2=HF_ID` |
+| `./run.sh zeroshot CKPT\|ENCODER [--split S] [--tag NAME] [--no-average-rc] [--msa DIR]` | Zero-shot LLR on variants plus the phyloP baseline. Takes a `.pt` file, `caduceus`, or `ntv2=HF_ID`. `--tag` writes `results/zeroshot/<tag>.json`; `--no-average-rc` is the strand ablation |
 | `./run.sh finetune ARM [args]` | Stage-2 fine-tuning |
 
 `python -m dnalm.pretrain --help` lists every pretraining flag.

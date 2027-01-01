@@ -1,17 +1,12 @@
 """phyloP / phastCons -> per-position loss weights.
 
-The recipe, from GPN-Star (stage 3.1):
+The weighting follows GPN-Star:
 
     weight ∝ (0.1 if repeat else 1) × max(phyloP, 1) × (phastCons_7bp + 0.1)
-             └── 10× down ──┘        └── conserved up ──┘  └ keeps neutral alive ┘
 
-Two things to know about it:
-
-* The 0.1 repeat weight was INHERITED by GPN-Star from its predecessor and
-  never ablated. `repeat_weight` is therefore a first-class knob here, because
-  testing it is one of our two contributions.
-* phastCons is smoothed over 7 bp because a single-position phastCons value is
-  noisy; the window is what the paper uses.
+GPN-Star took the 0.1 repeat weight from its predecessor without ablating it,
+so `repeat_weight` is a configurable knob here rather than a constant.
+phastCons is smoothed over 7 bp because single-position values are noisy.
 """
 from __future__ import annotations
 
@@ -25,7 +20,7 @@ import numpy as np
 class ConservationConfig:
     phylop: str | Path = "data/raw/phyloP.bw"
     phastcons: str | Path = "data/raw/phastCons.bw"
-    repeat_weight: float = 0.1     # IMPORTANT: the un-ablated constant. Our experiment.
+    repeat_weight: float = 0.1     # the un-ablated constant; see repeat-ablation arm
     phylop_floor: float = 1.0      # max(phyloP, floor)
     phastcons_eps: float = 0.1     # keeps neutral positions from going to zero
     smooth_bp: int = 7             # phastCons smoothing window
@@ -74,11 +69,11 @@ class ConservationWeights:
         if self._backend == "pybigwig":
             try:
                 vals = bw.values(chrom, start, end, numpy=True)
-            except RuntimeError:          # interval off the end of the chromosome
+            except RuntimeError:          # interval runs off the chromosome end
                 return np.zeros(end - start, dtype=np.float32)
             return np.nan_to_num(np.asarray(vals, dtype=np.float32), nan=0.0)
 
-        # oxbow backend: mirror pyBigWig's exact off-chromosome RuntimeError -> zeros behavior
+        # oxbow has no equivalent raise, so bounds-check to match pyBigWig above.
         n = end - start
         clen = self._chrom_lens[name].get(chrom)
         if clen is None or start < 0 or end > clen or n <= 0:

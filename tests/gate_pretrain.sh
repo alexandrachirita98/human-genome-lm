@@ -1,22 +1,21 @@
 #!/bin/bash
-# Stage-6 gate. Five checks, ~2 minutes, no GPU.
+# Pretraining gate. Five checks, ~2 minutes, no GPU.
 #
 #   A. 50 steps: starts at ln(4), does not collapse, no NaN, validation runs
-#   B. two identical runs are IDENTICAL   <- without this, C proves nothing
-#   C. interrupt + resume == straight through, BIT-EXACT
+#   B. two runs with the same seed are identical
+#   C. interrupt + resume is bit-exact with running straight through
 #   D. SIGTERM -> loadable checkpoint -> clean exit
-#   E. a job that exhausted its --max-hours is resumed by one that ADVANCES
+#   E. a job that exhausted its --max-hours is resumed by one that advances
 #
-# Check B before C is the whole trick. A resume test can only prove something
-# if training is reproducible in the first place; if two fresh runs with the
-# same seed already differ, a failing resume test tells you nothing about
-# resume. Order the checks so each one can only fail for its own reason.
+# B runs before C because a resume test proves nothing unless training is
+# reproducible to begin with: if two fresh runs with the same seed already
+# differ, a failing C says nothing about resume. The checks are ordered so each
+# one can only fail for its own reason.
 #
-# WARNING: Both phases of check C pass the SAME --steps value. The LR schedule
-# is a cosine over cfg.steps, so a 20-step run and a 50-step run do NOT share a
-# trajectory over their first 20 steps; comparing them would fail for a reason
-# that has nothing to do with resume. --stop-at interrupts without touching
-# cfg.steps, which is exactly why it exists.
+# Both phases of check C pass the same --steps value. The LR schedule is a
+# cosine over cfg.steps, so a 20-step run and a 50-step run do not share a
+# trajectory over their first 20 steps and comparing them would fail for a
+# reason unrelated to resume. --stop-at interrupts without touching cfg.steps.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,11 +23,11 @@ CORPUS="${CORPUS:-data/corpus_mini}"
 STEPS=50          # the reference run
 STOP=20           # where check C interrupts it
 TMP="$(mktemp -d)"
-# On failure, show the log of whatever died and KEEP the directory. `set -e`
-# plus a silent cleanup trap is why a resume bug in check C shows up as a bare
-# "^^ FAILED" from gate_all.sh with the evidence already deleted: every run
-# here redirects to a log inside $TMP, so the trap was erasing the only record
-# of the error. Print the tail of the newest log, then say where the rest is.
+# On failure, show the log of whatever died and keep the directory. Every run
+# here redirects to a log inside $TMP, so `set -e` plus a silent cleanup trap
+# turned a resume bug in check C into a bare "^^ FAILED" from gate_all.sh with
+# the evidence already deleted. Print the tail of the newest log, then say
+# where the rest is.
 trap 'rc=$?; if (( rc )); then
   last="$(ls -t "$TMP"/*.log 2>/dev/null | head -1)"
   [[ -n "$last" ]] && { printf "\n\033[1;31m-- tail of %s --\033[0m\n" "$last"; tail -25 "$last"; }
@@ -37,13 +36,13 @@ else rm -rf "$TMP"; fi' EXIT
 say() { printf '\n\033[1m── %s\033[0m\n' "$1"; }
 
 test -f "$CORPUS/index.json" || {
-  echo "no corpus at $CORPUS: do stage 2 first"; exit 1; }
+  echo "no corpus at $CORPUS: run ./run.sh corpus first"; exit 1; }
 
 # Conservation weights need the phyloP/phastCons bigWigs. Without them the
 # checks below still exercise reproducibility, resume, signals and allocations,
-# but not the weighted loss the headline arm trains with. So the uniform-loss
-# fallback is opt-in: a gate that silently dropped conservation would pass on
-# a machine that cannot run the real configuration.
+# but not the weighted loss the conservation arm trains with, so the
+# uniform-loss fallback is opt-in: a gate that dropped conservation silently
+# would pass on a machine that cannot run the real configuration.
 NOCONS=()
 if [[ ! -f data/raw/phyloP.bw ]]; then
   if [[ "${GATE_ALLOW_NO_CONSERVATION:-0}" != 1 ]]; then
@@ -111,7 +110,7 @@ ck = torch.load(sys.argv[1], map_location="cpu", weights_only=False)
 print(f"  phase 1 stopped at step {ck['step']} (asked for {sys.argv[2]})")
 assert ck["step"] == int(sys.argv[2]), "--stop-at did not stop where asked"
 PY
-# Resume with the SAME --steps, no --stop-at, and run to the end.
+# Resume with the same --steps, no --stop-at, and run to the end.
 pretrain --steps "$STEPS" --resume --out "$TMP/r" >"$TMP/r2.log" 2>&1
 grep -m1 'resumed from' "$TMP/r2.log" || { echo "did not resume!"; exit 1; }
 python - "$TMP/full" "$TMP/r" <<'PY'
@@ -134,11 +133,11 @@ print(f"  max weight difference {worst:.2e}  (worst: {name or 'none'})")
 assert worst < 1e-5, (
     "FAIL: resume is NOT bit-exact. Check that np_rng, torch_rng AND the\n"
     "   global torch RNG state are all saved and restored: dropout draws from\n"
-    "   the global stream every step, and it is the one people forget.")
+    "   the global stream every step.")
 
 # The optimizer must match too, not just the weights. A restored model with a
-# fresh Adam moment estimate diverges over the next few hundred steps:
-# invisible at step 50, fatal at step 200,000.
+# fresh Adam moment estimate diverges over the next few hundred steps: not
+# visible at step 50, but fatal at step 200,000.
 sa, sb = a["opt"]["state"], b["opt"]["state"]
 assert sa.keys() == sb.keys(), "optimizer state has different parameter sets"
 moments = [(sa[k][m] - sb[k][m]).abs().max().item()
@@ -165,14 +164,15 @@ PY
 
 say "D  SIGTERM writes a LOADABLE checkpoint"
 # This is what turns a SLURM walltime kill into a resumable pause rather than a
-# lost run. Wait for the loop to actually be training before signalling: under
-# --smoke every step writes a checkpoint, so startup plus a few steps can take
-# 20-30 s on a slow laptop, and a fixed `sleep 12` would signal a process that
-# has not installed its handler yet. That looks exactly like a broken handler
-# (exit 143, no checkpoint) and sends you chasing the wrong bug.
-# ./run.sh directly, NOT the pretrain() helper: a backgrounded shell function
-# runs in a bash subshell, so $! is that subshell and the SIGTERM never reaches
-# Python, which is the very failure this check exists to catch.
+# lost run. Wait for the loop to be training before signalling: under --smoke
+# every step writes a checkpoint, so startup plus a few steps can take 20-30 s
+# on a slow laptop, and a fixed `sleep 12` would signal a process that has not
+# installed its handler yet. That presents as a broken handler (exit 143, no
+# checkpoint) and points at the wrong bug.
+#
+# Calls ./run.sh directly rather than the pretrain() helper: a backgrounded
+# shell function runs in a bash subshell, so $! is that subshell and the SIGTERM
+# never reaches Python, which is the failure this check exists to catch.
 ./run.sh pretrain --smoke "${NOCONS[@]}" --corpus "$CORPUS" --steps 100000 \
   --out "$TMP/t" >"$TMP/t.log" 2>&1 &
 pid=$!
@@ -184,16 +184,16 @@ done
 kill -TERM $pid 2>/dev/null || true
 wait $pid 2>/dev/null || true
 
-# The em dash below is load-bearing: it matches the literal string printed by
-# pretrain.py's signal handler. Do not "clean it up".
+# The em dash below matches the literal string pretrain.py's signal handler
+# prints; it is matched, not decorative.
 grep -q 'received — checkpointing' "$TMP/t.log" || {
   echo "SIGTERM not handled: a walltime kill will lose the run"
   tail -5 "$TMP/t.log"
   exit 1
 }
-# It must LOAD, not merely exist. os.replace is what makes the save atomic, and
-# this check is what proves os.replace is actually used: a truncated file passes
-# `test -f` and fails at hour 19.
+# The checkpoint must load, not merely exist: a truncated file passes `test -f`
+# and fails at hour 19. os.replace is what makes the save atomic, and this is
+# the check that it is actually used.
 python - "$TMP/t/ckpt_last.pt" "$TMP/t/run.json" <<'PY'
 import json, sys
 
@@ -209,10 +209,11 @@ PY
 
 say "E  a new allocation gets its OWN --max-hours"
 # Job 1 runs out its allowance and pauses. Job 2 resumes the same run with the
-# same allowance and must train on, not pause at once: --max-hours guards this
-# job's walltime, while the run's cumulative hours carry over in the checkpoint.
-# Checking the walltime against the cumulative clock made every replacement job
-# stop after a single step. 0.001 h is ~3.6 s: several smoke steps.
+# same allowance and must train on rather than pause at once: --max-hours guards
+# this job's walltime, while the run's cumulative hours carry over in the
+# checkpoint. Checking the walltime against the cumulative clock made every
+# replacement job stop after a single step. 0.001 h is ~3.6 s, several smoke
+# steps.
 ALLOW=(--steps 100000 --max-hours 0.001)
 pretrain "${ALLOW[@]}" --out "$TMP/a" >"$TMP/a1.log" 2>&1
 grep -q '\[walltime\]' "$TMP/a1.log" || { echo "job 1 did not hit its allowance"; exit 1; }
@@ -231,4 +232,4 @@ assert rec["step"] > first + 2, (
     "   measured from this process's start, not from the run's first step.")
 PY
 
-printf '\n\033[1;32mSTAGE 6 GATE PASSED\033[0m\n'
+printf '\n\033[1;32mPRETRAIN GATE PASSED\033[0m\n'

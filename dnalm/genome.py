@@ -28,6 +28,12 @@ SPLIT_CHROMS = {"train": TRAIN_CHROMS, "val": VAL_CHROMS, "test": TEST_CHROMS}
 RC_LUT = np.array([3, 2, 1, 0, 4, 5, 9, 8, 7, 6, 10], dtype=np.int64)
 
 
+# MSA column profile: A C G T gap missing. Reverse-complementing a window
+# swaps A<->T and C<->G and leaves gap/missing alone.
+MSA_CHANNELS = 6
+RC_PROFILE_CHANNELS = np.array([3, 2, 1, 0, 4, 5], dtype=np.int64)
+
+
 def reverse_complement(tokens: np.ndarray) -> np.ndarray:
     """Reverse the order and swap each base."""
     return RC_LUT[tokens[..., ::-1]]
@@ -44,6 +50,9 @@ class GenomeConfig:
     conserved_frac: float = 0.95    # of windows, when sampling == "conserved"
     conserved_index: str | Path = "data/corpus/conserved_windows.npz"
     conservation: ConservationConfig = field(default_factory=ConservationConfig)
+    # Root of the MSA track, or None for the sequence-only arms. Set it and
+    # sample() returns a third array, the per-position column profile.
+    msa: str | Path | None = None
 
 
 class Genome:
@@ -77,6 +86,10 @@ class Genome:
 
         self.conservation = ConservationWeights(self.cfg.conservation)
         self._cons_windows = self._load_conserved_index()
+        self.msa = None
+        if self.cfg.msa is not None:
+            from .msa import MsaTrack
+            self.msa = MsaTrack(self.cfg.msa)
 
     # ── conserved-window index ───────────────────────────────────────────────
     def _load_conserved_index(self):
@@ -124,10 +137,14 @@ class Genome:
         return c, int(rng.integers(0, max(1, self.lengths[c] - self.window)))
 
     def sample(self, n: int, rng: np.random.Generator):
-        """(tokens int64 (n, W), weights float32 (n, W)). Rejects gappy windows."""
+        """(tokens int64 (n, W), weights float32 (n, W)), plus a float32
+        (n, W, 6) column profile when an MSA track is configured. Rejects gappy
+        windows."""
         W = self.window
         toks = np.empty((n, W), dtype=np.int64)
         wts = np.empty((n, W), dtype=np.float32)
+        profs = (np.empty((n, W, MSA_CHANNELS), dtype=np.float32)
+                 if self.msa is not None else None)
 
         for i in range(n):
             for _attempt in range(50):
@@ -136,10 +153,22 @@ class Genome:
                 if (t == N_TOKEN).mean() <= self.cfg.max_n_frac:
                     break
             w = self.conservation.weights(chrom, start, start + W, t)
+            pr = (self.msa.profile(chrom, start, start + W)
+                  if self.msa is not None else None)
             if self.cfg.rc_augment and rng.random() < 0.5:
                 t, w = reverse_complement(t), w[::-1].copy()
+                if pr is not None:
+                    # The profile reverses with the window and its four base
+                    # channels complement with it; gap and missing are
+                    # strand-free. Reversing without the channel swap would
+                    # teach the model the wrong base at every augmented window.
+                    pr = pr[::-1, RC_PROFILE_CHANNELS].copy()
             toks[i], wts[i] = t, w
-        return toks, wts
+            if profs is not None:
+                profs[i] = pr
+        if profs is None:
+            return toks, wts
+        return toks, wts, profs
 
 
 # ── build the conserved-window index (run once) ──────────────────────────────

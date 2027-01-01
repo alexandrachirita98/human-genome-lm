@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Stage 2: the diagnosis head, and THE TABLE.
+"""Stage 2: the variant-pathogenicity head.
 
 Architecture:
 
-   ref seq -> body -> mean-pool 128-256 bp CENTRED on the variant -> vec_ref
+   ref seq -> body -> mean-pool 128-256 bp centred on the variant -> vec_ref
    alt seq -> body -> (same weights, same pooling)                -> vec_alt
                       concat [vec_ref ; vec_alt]  ->  MLP  ->  P(pathogenic)
 
 Concatenate, don't subtract: Caduceus found it better to hand the head both
 vectors and let it learn which comparison matters.
 
-Three arms, differing ONLY in where the body's weights came from:
+Three arms, differing only in where the body's weights came from:
    A) random             random init, the floor
    B) caduceus / ntv2    public checkpoints: what a real pre-training budget buys
    C) dnalm              our own pre-trained checkpoint
@@ -46,7 +46,7 @@ from .variants import gene_disjoint_split, load
 
 @dataclass
 class HeadConfig:
-    pool_bp: int = 192        # WARNING: NOT Caduceus's 1536: that swallows our context
+    pool_bp: int = 192        # not Caduceus's 1536, which swallows our context
     hidden: int = 256
     dropout: float = 0.1
     mode: str = "frozen"      # frozen | adapter | full
@@ -654,9 +654,9 @@ def main(argv: list[str] | None = None) -> None:
     # A frozen body is a fixed feature extractor, so every frozen arm trains
     # its head on pooled embeddings taken once in eval mode. The random body
     # is a different extractor per seed: it is pooled per seed, not skipped.
-    # Before ticket 04 it bypassed this path and trained through a body left
-    # in train mode (dropout on, single-strand augmentation), so the random
-    # control differed from Caduceus in more than its weights.
+    # It previously bypassed this path and trained through a body left in train
+    # mode (dropout on, single-strand augmentation), so the random control
+    # differed from Caduceus in more than its weights.
     use_frozen_cache = cfg.mode == "frozen" and args.label_frac >= 1.0
     per_seed_body = use_frozen_cache and canonical(args.arm) == "random"
     frozen_cache: dict[str, tuple[torch.Tensor, torch.Tensor]] | None = None
@@ -689,7 +689,7 @@ def main(argv: list[str] | None = None) -> None:
         gc.collect()
 
     # Every result row names its run: the identity fields a reader groups by,
-    # with the arm as typed (not canonical) and the seed store key.
+    # with the arm as typed rather than canonical, and the seed store key.
     run_fields = {
         "arm": args.arm, "mode": args.mode, "run_key": store.key,
         **{k: identity[k] for k in ("label_frac", "split_col", "checkpoint",

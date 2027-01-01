@@ -1,8 +1,8 @@
 #!/bin/bash
 # hg38, soft-masked. ~950 MB gzipped.
 #
-# IMPORTANT: THIS FILE IS SOFT-MASKED: repeats are LOWERCASE. That lowercase IS the
-#    RepeatMasker annotation. Do not .upper() it. Ever. See stage 2.1.
+# Soft-masked: repeats are lowercase, and that lowercase is the only
+# RepeatMasker annotation we get. Upper-casing the file discards it.
 set -euo pipefail
 OUT="${1:-data/raw}"
 mkdir -p "$OUT"
@@ -12,12 +12,12 @@ URL=https://hgdownload.soe.ucsc.edu/goldenPath/hg38/bigZips/hg38.fa.gz
 echo "→ $URL"
 curl -L --fail -C - -o "$OUT/hg38.fa.gz" "$URL"
 
-# Sanity: the file must contain lowercase. If it doesn't, you got the wrong one.
+# The file must contain lowercase; without it this is the wrong download.
 #
-# NOTE: do not reintroduce `zcat ... | head -c N | grep -q`. `head` closes the pipe,
-#    `zcat` takes SIGPIPE and exits 141, and under `set -o pipefail` that fails the
-#    whole pipeline even when grep matched. That is a false FATAL on a good file.
-#    Here grep -m1 ends the stream itself, and only grep's status is consulted.
+# Not `zcat ... | head -c N | grep -q`: `head` closes the pipe, `zcat` takes
+# SIGPIPE and exits 141, and under `set -o pipefail` that fails the whole
+# pipeline even when grep matched, reporting a good file as broken. grep -m1
+# ends the stream itself, so only grep's status is consulted.
 set +o pipefail
 zcat "$OUT/hg38.fa.gz" | grep -m1 -q '[acgt]'
 lowercase_found=${PIPESTATUS[1]}

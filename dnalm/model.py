@@ -12,6 +12,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from .genome import VOCAB_SIZE, MASK_TOKEN, PAD_TOKEN, N_TOKEN
+from .msa import MsaProjection
 
 N_BASES = 4     # head #1 only ever predicts A C G T
 
@@ -25,6 +26,9 @@ class ModelConfig:
     ffn: int = 2048
     max_len: int = 2048
     dropout: float = 0.1
+    # The MSA column profile as an extra input (rung 5). False for every
+    # sequence-only arm, which is every other rung of the ladder.
+    msa_input: bool = False
 
     def params_millions(self) -> float:
         """Closed-form parameter count, for the pilot's size sweep."""
@@ -58,6 +62,11 @@ class DnaLM(nn.Module):
         self.lm_head = nn.Linear(c.hidden, N_BASES)   # head #1, thrown away later
 
         self.apply(self._init)
+        # After _init, so the zero-init on its output layer survives: the point
+        # of zeroing it is that the model starts bit-identical to the
+        # sequence-only body, and self.apply would overwrite that with 0.02
+        # normals.
+        self.msa_proj = MsaProjection(c.hidden) if c.msa_input else None
 
     @staticmethod
     def _init(m: nn.Module) -> None:
@@ -67,8 +76,14 @@ class DnaLM(nn.Module):
                 nn.init.zeros_(m.bias)
 
     # ── the DnaEncoder protocol ──────────────────────────────────────────────
-    def embed(self, tokens: torch.Tensor, padded: bool = True) -> torch.Tensor:
+    def embed(self, tokens: torch.Tensor, padded: bool = True,
+              profile: torch.Tensor | None = None) -> torch.Tensor:
         """(B, L) -> (B, L, hidden). No head. Stage 2 and the frozen probe.
+
+        profile is the (B, L, 6) MSA column profile for the msa-input arm, added
+        to the token embedding. Required when the model was built with
+        msa_input, and rejected otherwise: a profile silently dropped would make
+        rung 5 train as rung 4 and report it as an alignment result.
 
         padded=False promises the batch holds no PAD token, so no padding mask
         is built. Any mask, even an all-False one, rules out the flash
@@ -79,15 +94,23 @@ class DnaLM(nn.Module):
         B, L = tokens.shape
         if L > self.cfg.max_len:
             raise ValueError(f"sequence {L} > max_len {self.cfg.max_len}")
+        if (profile is None) != (self.msa_proj is None):
+            raise ValueError(
+                f"msa_input={self.cfg.msa_input} but profile="
+                f"{'None' if profile is None else tuple(profile.shape)}")
         pos = torch.arange(L, device=tokens.device).unsqueeze(0).expand(B, L)
-        h = self.drop(self.tok(tokens) + self.pos(pos))
+        h = self.tok(tokens) + self.pos(pos)
+        if self.msa_proj is not None:
+            h = h + self.msa_proj(profile)
+        h = self.drop(h)
         mask = (tokens == PAD_TOKEN) if padded else None
         h = self.encoder(h, src_key_padding_mask=mask)
         return self.norm(h)
 
-    def logits(self, tokens: torch.Tensor, padded: bool = True) -> torch.Tensor:
-        """(B, L) -> (B, L, 4). Head #1. `padded` as in embed()."""
-        return self.lm_head(self.embed(tokens, padded))
+    def logits(self, tokens: torch.Tensor, padded: bool = True,
+               profile: torch.Tensor | None = None) -> torch.Tensor:
+        """(B, L) -> (B, L, 4). Head #1. `padded` and `profile` as in embed()."""
+        return self.lm_head(self.embed(tokens, padded, profile))
 
     def adapter_modules(self) -> list[nn.Module]:
         """What 'adapter' fine-tuning unfreezes: the last two blocks + final norm."""

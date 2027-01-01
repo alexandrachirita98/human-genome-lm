@@ -16,7 +16,7 @@ from dnalm.genome import (MASK_TOKEN, N_TOKEN, PAD_TOKEN, SPLIT_CHROMS,
 CORPUS = "data/corpus_mini"
 needs_corpus = pytest.mark.skipif(
     not Path(CORPUS, "index.json").exists(),
-    reason=f"no corpus at {CORPUS}: run stage 2 first")
+    reason=f"no corpus at {CORPUS}: run ./run.sh corpus first")
 
 
 # ── reverse complement: no data needed ───────────────────────────────────────
@@ -50,7 +50,7 @@ def test_rc_fixes_n_mask_and_pad():
 
 @pytest.mark.parametrize("window", [8, 9, 256, 1024, 2048])
 def test_rc_centre_index_is_not_half(window):
-    """WARNING: The silent scoring bug, pinned down here so stage 8 inherits the fact.
+    """The silent scoring bug, pinned down here so the evaluator inherits the fact.
 
     Reversal sends index i to (window - 1 - i), so a variant at `half` does NOT
     stay at `half` for an even window. Stage 8 must read the reverse strand at

@@ -14,7 +14,7 @@ set -euo pipefail
 PROJ=$HOME
 
 module load libraries/cuda-13 2>/dev/null || true
-# Activating the env is what a non-interactive shell will NOT do for you.
+# A non-interactive shell does not activate the env.
 # Forgetting this line is the single most common batch-script bug.
 source $PROJ/envs/dnalm/bin/activate
 

@@ -59,7 +59,7 @@ seg = mm[START:START + 60]
 print(f"\n  memmap {chrom}:{START + 1}-{START + 60} (0-based start {START}):")
 print("  " + "".join(LETTERS[t] if t < 10 else "P" for t in seg))
 
-# Hand the region to the shell so check 5 compares the SAME bases. If these
+# Hand the region to the shell so check 5 compares the same bases. If these
 # two ever drift apart, the eyeball comparison silently means nothing.
 Path(sys.argv[2]).write_text(f"{chrom}:{START + 1}-{START + 60}")
 PY

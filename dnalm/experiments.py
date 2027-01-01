@@ -2,9 +2,8 @@
 """The six delta-step experiments, as data rather than as shell history.
 
 One entry per experiment: a name, a hypothesis, the flags that differ from the
-baseline, and what we predicted BEFORE running it. The prediction field is the
-one people skip and the one the course grades: a project that predicts its own
-null results and then confirms them is stronger than one surprised at the end.
+baseline, and the prediction recorded before the run. Predictions are written
+down so a null result can be told apart from a surprise after the fact.
 
     python -m dnalm.experiments list
     python -m dnalm.experiments flags conservation
@@ -25,17 +24,19 @@ class Experiment:
     flags: list[str] = field(default_factory=list)
     # Hours of GPU. Deliberately uniform: compute-matched arms or no comparison.
     hours: float = 2.5
-    # Which arm this one is read against. Almost always the baseline, but an
-    # ablation WITHIN another arm must name that arm instead, or the "one knob"
-    # rule below is measured against the wrong thing. Gate D enforces this.
+    # Which arm this one is read against. Usually the baseline, but an ablation
+    # inside another arm names that arm instead, or the one-knob rule below is
+    # measured against the wrong thing. tests/gate_experiments.py checks this.
     compare_to: str = "baseline"
+    # Declared BEFORE scoring. If |this arm - compare_to| <= margin on AUPRC we
+    # report "equivalent", which is a stronger claim than "no significant
+    # difference". None for arms where a null would not be interesting.
+    equivalence_margin: float | None = None
 
 
-# 🔴 Every experiment is compute-matched to the baseline by HOURS, not by steps.
-# A config that is slower per step gets fewer steps, which is the honest
-# comparison: we are asking "what is the best use of 2.5 GPU-hours", not "what
-# is the best use of 50,200 steps" (73,000 at this document's predicted
-# throughput; ~50,200 at the 5.58 steps/s measured on this node).
+# Arms are compute-matched by hours, not by steps: a config that is slower per
+# step gets fewer steps. The question is what 2.5 GPU-hours buys, not what
+# 50,200 steps buys (the step count the measured 5.58 steps/s works out to).
 EXPERIMENTS = [
     Experiment(
         name="baseline",
@@ -64,10 +65,15 @@ EXPERIMENTS = [
         prediction="Genuinely unknown, which is why this is the experiment worth "
                    "running. If 1.0 matches 0.1, a cited constant is doing nothing.",
         flags=["--sampling", "uniform", "--repeat-weight", "1.0"],
-        # 🔴 Read against `conservation`, NOT the baseline: this is an ablation
+        # Read against `conservation`, not the baseline: this is an ablation
         # inside the conservation arm. Against the baseline it would differ by
         # two knobs and attribute the repeat effect to the weighting itself.
         compare_to="conservation",
+        # 0.01 AUPRC, just above the main run's bootstrap CI half-width of
+        # 0.0069 on this test set. Tighter than the noise and every verdict
+        # collapses to inconclusive; "equivalent" then means "closer than we
+        # can resolve" rather than "we failed to find a difference".
+        equivalence_margin=0.01,
     ),
     Experiment(
         name="conserved-windows",
@@ -97,6 +103,20 @@ EXPERIMENTS = [
         flags=["--no-conservation", "--sampling", "uniform",
                "--window", "4096", "--batch-size", "8"],
     ),
+    Experiment(
+        name="msa-input",
+        hypothesis="GPN-MSA beats sequence-only models on ClinVar from a 128bp "
+                   "window, which says the bottleneck is evidence rather than "
+                   "capacity or context. Feeding the column profile as input "
+                   "should move zero-shot AUPRC toward phyloP's.",
+        prediction="AUPRC above the conserved-windows arm's 0.1017 by more than "
+                   "0.01, the margin below. Val loss will improve a lot and that "
+                   "improvement is partly uninformative: predicting a base you "
+                   "can half-see in the alignment is easier. Judge on AUPRC.",
+        flags=["--sampling", "conserved", "--msa", "data/msa"],
+        compare_to="conserved-windows",
+        equivalence_margin=0.01,
+    ),
 ]
 
 BY_NAME = {e.name: e for e in EXPERIMENTS}
@@ -120,8 +140,7 @@ def main() -> None:
         print(BY_NAME[sys.argv[2]].hours)
 
     elif cmd == "table":
-        # The pre-registration table. Print it, paste it into the report, and
-        # do not edit it after the runs land.
+        # The pre-registration table; not edited once the runs have landed.
         print("| experiment | hypothesis | prediction (pre-registered) |")
         print("| :-- | :-- | :-- |")
         for e in EXPERIMENTS:

@@ -52,9 +52,14 @@ fi
 stage "8  evaluate + finetune"
 soft pytest tests/test_evaluate.py tests/test_finetune.py tests/test_caduceus.py -q
 
+stage "9  stage-3 ladder"
+soft pytest tests/gate_equivalence.py tests/gate_stack.py tests/gate_msa.py \
+     tests/gate_ladder.py -q
+soft python tests/gate_experiments.py
+
 echo
 if (( fail )); then
   printf '\033[1;31mSOME GATES FAILED: do not request a GPU yet\033[0m\n'
   exit 1
 fi
-printf '\033[1;32mALL EIGHT STAGE GATES PASSED\033[0m\n'
+printf '\033[1;32mALL NINE STAGE GATES PASSED\033[0m\n'

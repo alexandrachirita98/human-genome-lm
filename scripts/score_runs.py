@@ -93,10 +93,10 @@ def main() -> None:
     args = ap.parse_args()
     runs = args.runs or ([] if args.encoder else sorted(Path("runs").glob("exp-*")))
 
-    # ONE genome, ONE variants table, shared across every arm. Building them
-    # per-arm invites a different filter or split per arm, and then the pos_rate
-    # column differs between rows and the table is not a comparison. Gate E's
-    # load-bearing check is that pos_rate is identical down the column.
+    # One genome and one variants table, shared across every arm. Building them
+    # per arm invites a different filter or split per arm, and then the pos_rate
+    # column differs between rows and the table stops being a comparison, so the
+    # gate checks that pos_rate is identical down the column.
     genome = Genome(GenomeConfig(corpus="data/corpus", split="test", window=1024))
     variants = load(split="test")
     print(f"{len(variants):,} test variants, "

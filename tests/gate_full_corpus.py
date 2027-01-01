@@ -24,7 +24,7 @@ def check(name: str, cond: bool, detail: str) -> None:
     if not cond:
         fail = 1
 
-print("phase A gate: full corpus")
+print("corpus gate: full corpus")
 
 # 1. All 24 primary chromosomes, no scaffolds, no alts.
 want = {f"chr{i}" for i in range(1, 23)} | {"chrX", "chrY"}
@@ -60,5 +60,5 @@ check("sample shapes", t.shape == (8, 1024) and w.shape == (8, 1024),
 check("weights mean 1.0", abs(float(w.mean()) - 1.0) < 0.05,
       f"{float(w.mean()):.4f}")
 
-print("\n✓ phase A gate passed" if not fail else "\n✗ phase A gate FAILED")
+print("\n✓ corpus gate passed" if not fail else "\n✗ corpus gate FAILED")
 sys.exit(fail)

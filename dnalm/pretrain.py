@@ -24,6 +24,7 @@ from .conserve import ConservationConfig
 from .files import sha256, write_atomic
 from .genome import PAD_TOKEN, Genome, GenomeConfig
 from .model import DnaLM, ModelConfig, mask_tokens, weighted_mlm_loss
+from .msa import blind_masked_columns
 
 LN4 = math.log(4)     # 1.386, the "random guessing" line.
 
@@ -47,18 +48,18 @@ class TrainConfig:
     log_every: int = 50
     val_every: int = 2_000
     val_batches: int = 20
-    # Wall-clock, so it survives any speed. 30 min bounds what a sudden node
-    # loss costs a multi-allocation run (the spec's shared-storage cadence).
+    # Wall-clock, so it survives any step rate. 30 min bounds what a sudden
+    # node loss costs a run spread over several allocations.
     ckpt_every_min: float = 30.0
     # Zero keeps the short runs' per-checkpoint series. Long runs retain
     # intermediate snapshots only at fixed multiples, regardless of pauses.
     snapshot_every_steps: int = 0
-    max_hours: float = 0.0            # >0: stop cleanly before THIS job's walltime
-    stop_at: int = 0                  # >0: stop cleanly AT this step (resume test)
+    max_hours: float = 0.0            # >0: stop cleanly before this job's walltime
+    stop_at: int = 0                  # >0: stop cleanly at this step (resume test)
     use_conservation: bool = True     # the headline A/B
     # Which split validate() measures. "val" (chr21) for every real run; the
-    # smoke run moves it to "test" (chr22) because data/corpus_mini holds only
-    # chr21 and chr22, so chr21 is already the smoke run's TRAIN split.
+    # smoke run moves it to "test" (chr22) because the mini corpus holds only
+    # chr21 and chr22, so chr21 is already the smoke run's train split.
     val_split: str = "val"
     model: ModelConfig = field(default_factory=ModelConfig)
     genome: GenomeConfig = field(default_factory=GenomeConfig)
@@ -73,15 +74,16 @@ class ResumeError(RuntimeError):
     """A requested resume cannot continue the run it was pointed at."""
 
 
-# Settings that belong to one allocation, not to the run: each Slurm job gets
-# its own walltime safety net, the resume gate interrupts with --stop-at, and
-# the checkpoint cadence never touches the trajectory. Every other field (steps, lr, warmup, model, data...) defines the run itself, and a
-# change to any of them would continue a different experiment, or a different
-# LR schedule, from the saved weights.
+# Settings that belong to one allocation rather than to the run: each Slurm job
+# gets its own walltime safety net, the resume gate interrupts with --stop-at,
+# and the checkpoint cadence never touches the trajectory. Every other field
+# (steps, lr, warmup, model, data) defines the run itself, and changing one
+# would continue a different experiment, or a different LR schedule, from the
+# saved weights.
 ALLOCATION_FIELDS = {"max_hours", "stop_at", "ckpt_every_min"}
-# The corpus PATH may move (a workstation restore reads the same data from
-# another directory); the corpus itself may not. Its index.json hash, saved in
-# every checkpoint, is what resume compares instead.
+# The corpus path may move (a restore reads the same data from another
+# directory); the corpus itself may not. Resume compares the index.json hash
+# saved in every checkpoint rather than the path.
 RELOCATABLE_FIELDS = {"genome.corpus"}
 
 
@@ -118,14 +120,14 @@ class Trainer:
         # fails must leave the previous allocation's run metadata untouched.
 
         self.dev = "cuda" if torch.cuda.is_available() else "cpu"
-        print(f"device {self.dev}", flush=True)     # the line to grep for in logs
+        print(f"device {self.dev}", flush=True)
         if self.dev == "cuda":
             print(f"  {torch.cuda.get_device_name(0)}", flush=True)
 
-        # IMPORTANT: Seed the GLOBAL torch RNG before the model exists. Weight
-        # init (`self.apply(self._init)`) and dropout both draw from the global
-        # stream, not from self.trng, so without this two runs with the same
-        # --seed produce DIFFERENT models and no resume can ever be bit-exact.
+        # Seed the global torch RNG before the model exists. Weight init
+        # (`self.apply(self._init)`) and dropout both draw from the global
+        # stream rather than from self.trng, so without this two runs with the
+        # same --seed produce different models and no resume is bit-exact.
         torch.manual_seed(cfg.seed)
         if torch.cuda.is_available():
             torch.cuda.manual_seed_all(cfg.seed)
@@ -147,6 +149,11 @@ class Trainer:
                                   "sampling": "uniform", "rc_augment": False})
         val_cfg.conservation = gcfg.conservation
         self.val_genome = Genome(val_cfg)
+        # Read off the track rather than assuming multiz100way, so a chr21+chr22
+        # pilot built from a subset of species blinds by the right fraction.
+        self.n_species = (
+            self.train_genome.msa.n_species(self.train_genome.chroms[0])
+            if self.train_genome.msa is not None else None)
 
         self.step = 0
         self.corpus_sha256 = corpus_fingerprint(gcfg.corpus)
@@ -158,9 +165,9 @@ class Trainer:
         self._resumed_step: int | None = None
         self.rng = np.random.default_rng(cfg.seed)
         self.trng = torch.Generator(device=self.dev).manual_seed(cfg.seed)
-        # Two clocks. t0 is the RUN's cumulative clock: resume() moves it back
+        # Two clocks. t0 is the run's cumulative clock: resume() moves it back
         # by the checkpoint's elapsed time, so it spans allocations but not the
-        # queue gaps between them. alloc_t0 is THIS allocation's clock, the one
+        # queue gaps between them. alloc_t0 is this allocation's clock, the one
         # --max-hours guards. Checking the walltime against t0 charged every
         # earlier job to the replacement, which then paused after one step.
         self.t0 = self.alloc_t0 = time.time()
@@ -183,19 +190,26 @@ class Trainer:
 
     # ── one step ─────────────────────────────────────────────────────────────
     def _batch(self, genome: Genome, rng):
-        """(tokens, weights, padded) on the device. `padded` is read from the
-        CPU copy, where it is free, so the model can skip the padding mask."""
-        t, w = genome.sample(self.cfg.batch_size, rng)
+        """(tokens, weights, padded, profile) on the device. `padded` is read
+        from the CPU copy, where it is free, so the model can skip the padding
+        mask. profile is None unless an MSA track is configured."""
+        out = genome.sample(self.cfg.batch_size, rng)
+        t, w = out[0], out[1]
+        pr = out[2] if len(out) > 2 else None
         padded = bool((t == PAD_TOKEN).any())
         t, w = torch.from_numpy(t), torch.from_numpy(w)
+        pr = torch.from_numpy(pr) if pr is not None else None
         if self.dev == "cuda":
             # A copy from pageable memory blocks the host until every kernel
             # already queued has run, so the CPU could not sample batch n+1
             # while the GPU trains on batch n. Pinned + non_blocking queues the
             # copy behind that work instead.
             t, w = t.pin_memory(), w.pin_memory()
+            if pr is not None:
+                pr = pr.pin_memory()
         return (t.to(self.dev, non_blocking=True),
-                w.to(self.dev, non_blocking=True), padded)
+                w.to(self.dev, non_blocking=True), padded,
+                pr.to(self.dev, non_blocking=True) if pr is not None else None)
 
     def train_step(self) -> torch.Tensor:
         """One optimiser step. Returns the loss as a 0-d tensor still on the
@@ -205,10 +219,12 @@ class Trainer:
         self.opt.zero_grad(set_to_none=True)
         total = torch.zeros((), device=self.dev)
         for _ in range(self.cfg.accum):
-            tokens, weights, padded = self._batch(self.train_genome, self.rng)
+            tokens, weights, padded, profile = self._batch(self.train_genome,
+                                                           self.rng)
             inputs, targets = mask_tokens(tokens, self.trng, self.cfg.mask_prob)
+            profile = blind_masked_columns(profile, targets, self.n_species)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.amp):
-                logits = self.model.logits(inputs, padded)
+                logits = self.model.logits(inputs, padded, profile)
                 loss = weighted_mlm_loss(
                     logits, targets,
                     weights if self.cfg.use_conservation else None)
@@ -228,11 +244,12 @@ class Trainer:
         trng = torch.Generator(device=self.dev).manual_seed(12345)
         losses = []
         for _ in range(self.cfg.val_batches):
-            tokens, _, padded = self._batch(self.val_genome, rng)
+            tokens, _, padded, profile = self._batch(self.val_genome, rng)
             inputs, targets = mask_tokens(tokens, trng, self.cfg.mask_prob)
+            profile = blind_masked_columns(profile, targets, self.n_species)
             with torch.autocast("cuda", dtype=torch.bfloat16, enabled=self.amp):
-                loss = weighted_mlm_loss(self.model.logits(inputs, padded),
-                                         targets, None)
+                loss = weighted_mlm_loss(
+                    self.model.logits(inputs, padded, profile), targets, None)
             losses.append(loss.item())
         val = float(np.mean(losses))
         return {"val_loss": val, "val_ppl": math.exp(val),
@@ -250,15 +267,15 @@ class Trainer:
             "opt": self.opt.state_dict(),
             "sched": self.sched.state_dict(),
             "step": self.step,
-            "np_rng": self.rng.bit_generator.state,     # the one people forget
+            "np_rng": self.rng.bit_generator.state,
             "torch_rng": self.trng.get_state(),
-            # IMPORTANT: The GLOBAL stream too: dropout draws from it every
-            # step, so a resume that restores only self.trng replays different
-            # dropout masks and silently diverges from here on.
+            # The global stream too: dropout draws from it every step, so a
+            # resume that restores only self.trng replays different dropout
+            # masks and diverges silently from here on.
             "torch_global_rng": torch.get_rng_state(),
             # And the CUDA stream. Dropout on a CUDA tensor draws from the
-            # per-device CUDA generator, NOT from the CPU global one above, so
-            # on a GPU a resume that restores only the CPU streams replays
+            # per-device CUDA generator rather than the CPU global one above,
+            # so on a GPU a resume that restores only the CPU streams replays
             # different dropout masks and diverges from the step it resumed at.
             "cuda_rng": (torch.cuda.get_rng_state_all()
                          if torch.cuda.is_available() else None),
@@ -491,22 +508,23 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--batch-size", type=int)
     ap.add_argument("--window", type=int)
     ap.add_argument("--layers", type=int)
-    # Phase C needs this: the pilot sweeps width, not just depth.
     ap.add_argument("--hidden", type=int, help="model width; pilot sweeps this")
     ap.add_argument("--seed", type=int)
     ap.add_argument("--max-hours", type=float)
     ap.add_argument("--stop-at", type=int,
                     help="stop cleanly at this step without changing the LR "
-                         "schedule; used by the stage-6 resume gate")
+                         "schedule; used by the resume gate")
     ap.add_argument("--corpus", default=None)
     ap.add_argument("--sampling", choices=["uniform", "conserved"])
     ap.add_argument("--no-conservation", action="store_true",
                     help="uniform loss weights, the control arm")
-    # Phase E experiment 5 needs this.
     ap.add_argument("--no-rc-augment", action="store_true",
                     help="turn off reverse-complement augmentation (experiment 5)")
     ap.add_argument("--repeat-weight", type=float,
                     help="the un-ablated GPN-Star constant. 0.1 default, 1.0 off")
+    ap.add_argument("--msa", default=None, metavar="DIR",
+                    help="MSA track root (rung 5). Feeds the column profile as "
+                         "an extra input; sequence-only arms leave it unset")
     ap.add_argument("--resume", nargs="?", const="auto", default=None)
     ap.add_argument("--smoke", action="store_true",
                     help="tiny model, 50 steps, chr21/22 only")
@@ -532,6 +550,11 @@ def main(argv: list[str] | None = None) -> None:
                     ("stop_at", "stop_at")):
         if getattr(args, k) is not None:
             setattr(cfg, attr, getattr(args, k))
+    if args.msa:
+        cfg.genome.msa = args.msa
+        # The projection only exists when the model is built with it, so the
+        # data flag and the architecture flag must not be set separately.
+        cfg.model.msa_input = True
     if args.window:
         cfg.genome.window = args.window
     # The position embedding is a learned table of max_len rows, so a window

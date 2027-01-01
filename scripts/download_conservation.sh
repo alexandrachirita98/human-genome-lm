@@ -1,12 +1,12 @@
 #!/bin/bash
 # phyloP and phastCons, both 470-way. 10.7 GiB + 4.7 GiB.
 #
-# IMPORTANT: BOTH MUST BE 470-WAY. hg38 has no phyloP241way (the URL 404s), and
-#    phastCons exists only at this depth. Mixing depths multiplies two scores
-#    calibrated on different species sets and nothing ever errors.
+# Both tracks must be 470-way. hg38 has no phyloP241way (that URL 404s) and
+# phastCons exists only at this depth. Mixing depths multiplies two scores
+# calibrated on different species sets, and nothing errors when it happens.
 #
-# These are TRAINING INPUTS, not evaluation extras (stage 3.1). Someone
-# else already did the 470-species comparison; we download the answer.
+# These are training inputs, not evaluation extras: conserve.py turns them into
+# per-position loss weights.
 set -euo pipefail
 OUT="${1:-data/raw}"
 mkdir -p "$OUT"

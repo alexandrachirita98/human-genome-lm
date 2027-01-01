@@ -20,7 +20,7 @@ def main() -> int:
     df = load()
     print(f"  {len(df):,} variants")
 
-    # 1. pos_rate, printed, because it travels with every AUPRC forever.
+    # 1. pos_rate, printed, because every AUPRC is read against it.
     print(f"  pos_rate overall {df.label.mean():.3f}  "
           f"IMPORTANT: print this next to every AUPRC")
     if not 0.05 < df.label.mean() < 0.60:
@@ -42,7 +42,7 @@ def main() -> int:
     assert (df.ref != df.alt).all(), "a ref==alt row is not a variant"
     print("  OK: every row is a single-base SNV with ref != alt")
 
-    # 5. Coordinates are 1-based and chromosomes are chr-prefixed. Stage 8
+    # 5. Coordinates are 1-based and chromosomes are chr-prefixed. Scoring
     #    subtracts 1 to index the 0-based memmap, so this is load-bearing.
     assert (df.pos >= 1).all(), "pos must be 1-based as ClinVar gives it"
     assert df.chrom.str.startswith("chr").all(), "missing 'chr' prefix"
@@ -73,14 +73,14 @@ def main() -> int:
           f"(pos_rate {df[df.split == 'test'].label.mean():.3f})")
 
     # 9. Every split carries BOTH classes, or AUROC is undefined on it and the
-    #    bootstrap in stage 8 raises from inside a loop where it is hard to read.
+    #    bootstrap raises from inside a loop where the error is hard to read.
     for s in ("train", "val", "test"):
         u = df[df.split == s].label.nunique()
         assert u == 2, f"split {s} has {u} class(es), metrics undefined"
     print("  OK: every split has both classes")
 
     # 10. Per-consequence breakdown. The one table we must never collapse.
-    print("\n  by consequence (the stratification stage 8 reports):")
+    print("\n  by consequence (the stratification the evaluator reports):")
     g = df.groupby("consequence").agg(n=("label", "size"),
                                       pos_rate=("label", "mean"))
     print("  " + g.round(3).to_string().replace("\n", "\n  "))
@@ -105,7 +105,7 @@ def main() -> int:
         "FAIL: gene_disjoint_split is not deterministic"
     print("  OK: gene-disjoint split is deterministic")
 
-    print("\n  OK: stage 7 gate passed")
+    print("\n  OK: variants gate passed")
     return 0
 
 

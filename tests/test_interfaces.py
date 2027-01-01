@@ -34,9 +34,8 @@ def test_variant_row_columns_are_frozen():
 
 
 def test_metrics_row_carries_pos_rate_and_both_cis():
-    """pos_rate travels with every AUPRC forever. It is part of the contract,
-    not a nicety: an AUPRC of 0.18 is state of the art when positives are rare,
-    so the number alone is not a result."""
+    """pos_rate is part of the contract: an AUPRC of 0.18 can be strong when
+    positives are rare, so the number alone cannot be read."""
     h = set(typing.get_type_hints(I.MetricsRow))
     assert "pos_rate" in h
     assert {"auroc_lo", "auroc_hi", "auprc_lo", "auprc_hi"} <= h
