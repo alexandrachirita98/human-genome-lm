@@ -212,9 +212,14 @@ say "E  a new allocation gets its OWN --max-hours"
 # same allowance and must train on rather than pause at once: --max-hours guards
 # this job's walltime, while the run's cumulative hours carry over in the
 # checkpoint. Checking the walltime against the cumulative clock made every
-# replacement job stop after a single step. 0.001 h is ~3.6 s, several smoke
-# steps.
-ALLOW=(--steps 100000 --max-hours 0.001)
+# replacement job stop after a single step.
+#
+# 0.0075 h is 27 s. It was 0.001 h (3.6 s), which a slow CPU spends almost
+# entirely on startup: job 1 then pauses at step 1 and job 2 cannot clear a
+# fixed step threshold, so the check failed on machine speed rather than on the
+# clock it is testing. The budget has to be long enough that the steps after
+# startup dominate it.
+ALLOW=(--steps 100000 --max-hours 0.0075)
 pretrain "${ALLOW[@]}" --out "$TMP/a" >"$TMP/a1.log" 2>&1
 grep -q '\[walltime\]' "$TMP/a1.log" || { echo "job 1 did not hit its allowance"; exit 1; }
 first=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["step"])' "$TMP/a/run.json")
@@ -227,9 +232,15 @@ rec, first = json.load(open(sys.argv[1])), int(sys.argv[2])
 print(f"  job 1 paused at step {first}, job 2 at step {rec['step']} "
       f"({rec['train_hours'] * 3600:.1f} s of training in total)")
 assert rec["status"] == "paused", rec
-assert rec["step"] > first + 2, (
-    "FAIL: the replacement job paused almost at once. --max-hours must be\n"
-    "   measured from this process's start, not from the run's first step.")
+# Job 2 gets the same wall-clock budget as job 1, so it should cover a similar
+# number of steps. Half of job 1's is the slack for a cold page cache on the
+# resume. Comparing against job 1 rather than a fixed count keeps the check on
+# the clock instead of on how fast this particular machine trains.
+gained = rec["step"] - first
+assert gained >= max(2, first // 2), (
+    f"FAIL: the replacement job advanced {gained} steps against job 1's "
+    f"{first}.\n   --max-hours must be measured from this process's start, "
+    f"not from the run's first step.")
 PY
 
 printf '\n\033[1;32mPRETRAIN GATE PASSED\033[0m\n'
